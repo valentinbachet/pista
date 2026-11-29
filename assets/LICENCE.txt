@@ -1,0 +1,2 @@
+valentin.glb : dérivé de « Superhero_Male » (Universal Base Characters) par Quaternius — CC0 1.0 (domaine public).
+https://quaternius.com — tenue (maillot, short, chaussures, cheveux) peinte par tools/bake_valentin.py.
