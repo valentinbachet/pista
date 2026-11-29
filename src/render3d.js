@@ -4,9 +4,10 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 
 const E = window.PISTA, S = E.S;
-const { CW, CL, SERV, R: BR, BACK_GLASS, BACK_TOP, WALL_H, sideProfile, netH } = E;
+const { CW, CL, SERV, R: BR, BACK_GLASS, BACK_TOP, sideProfile, netH } = E;
 const V = (x, y, z) => new THREE.Vector3(x, z, -y);
 const setV = (v, x, y, z) => v.set(x, z, -y);
 const fromE = a => new THREE.Vector3(a[0], a[2], -a[1]);
@@ -80,23 +81,6 @@ function materials() {
   M.glassNear = new THREE.MeshPhysicalMaterial({ color: 0xcfe8ff, roughness: 0.05, transparent: true, opacity: 0.03, envMapIntensity: 0.6, side: THREE.DoubleSide, depthWrite: false });
   M.glassEdge = new THREE.MeshStandardMaterial({ color: 0x9fd2c8, emissive: 0x3d6a62, roughness: 0.1, transparent: true, opacity: 0.5 });
   M.clamp = new THREE.MeshStandardMaterial({ color: 0xc9ccd1, roughness: 0.25, metalness: 0.9 });
-  M.wall = new THREE.MeshStandardMaterial({
-    map: canvasTex(1024, 410, (x, w, h) => {
-      x.fillStyle = '#cdbb9c'; x.fillRect(0, 0, w, h); grain(x, w, h, 26, 21);
-      const px = w / 10;
-      x.strokeStyle = 'rgba(90,70,50,0.10)'; x.lineWidth = 1.2;
-      for (let i = 1; i < 10; i++) { x.beginPath(); x.moveTo(i * px, 0); x.lineTo(i * px, h); x.stroke(); }
-      for (let z = 0.5; z < 4; z += 0.5) { x.beginPath(); x.moveTo(0, h - z * px); x.lineTo(w, h - z * px); x.stroke(); }
-      x.fillStyle = 'rgba(190,60,45,0.9)'; x.fillRect(0, h - 0.92 * px, w, 0.06 * px);
-      const gr = x.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, 'rgba(255,245,225,0.10)'); gr.addColorStop(1, 'rgba(60,40,20,0.22)');
-      x.fillStyle = gr; x.fillRect(0, 0, w, h);
-      // traces de balles
-      const r = srand(4); x.fillStyle = 'rgba(70,60,40,0.10)';
-      for (let i = 0; i < 160; i++) { x.beginPath(); x.arc(r() * w, h - (0.6 + r() * 1.8) * px, 1.5 + r() * 2, 0, 7); x.fill(); }
-    }, { clamp: true }),
-    roughness: 0.9
-  });
-  M.wallCap = new THREE.MeshStandardMaterial({ color: 0x6e6256, roughness: 0.8 });
   M.netMesh = new THREE.MeshStandardMaterial({
     map: canvasTex(32, 32, (x, w, h) => { x.clearRect(0, 0, w, h); x.strokeStyle = '#d8dbe0'; x.lineWidth = 2; x.strokeRect(1, 1, w - 2, h - 2); }),
     transparent: true, side: THREE.DoubleSide, depthWrite: false, roughness: 0.8, color: 0x30343c
@@ -280,17 +264,10 @@ function buildCourt() {
   scene.add(new T.HemisphereLight(0x6a7cab, 0x3a3234, 0.8));
 }
 
-// ---------- Mur d'entraînement, filet, lanceur ----------
+// ---------- Filet ----------
 const G = {};
-function buildModes() {
+function buildNet() {
   const T = THREE;
-  G.wall = new T.Group(); scene.add(G.wall);
-  const w = new T.Mesh(new T.BoxGeometry(2 * CW, WALL_H, 0.25), [M.wallCap, M.wallCap, M.wallCap, M.wallCap, M.wallCap, M.wall]);
-  // face avant (+Z local = vers le joueur) : index 4 ; on veut la texture côté joueur
-  w.material = [M.wallCap, M.wallCap, M.wallCap, M.wallCap, M.wall, M.wallCap];
-  w.position.set(0, WALL_H / 2, -0.125); w.castShadow = true; w.receiveShadow = true; G.wall.add(w);
-  const cap = new T.Mesh(new T.BoxGeometry(2 * CW + 0.04, 0.12, 0.3), M.wallCap); cap.position.set(0, WALL_H - 0.06, -0.125); G.wall.add(cap);
-
   G.net = new T.Group(); scene.add(G.net);
   const ng = new T.PlaneGeometry(2 * CW, 1, 40, 1), pos = ng.attributes.position;
   for (let i = 0; i < pos.count; i++) { const x = pos.getX(i), top = pos.getY(i) > 0; pos.setY(i, top ? netH(x) : 0); }
@@ -299,17 +276,8 @@ function buildModes() {
   const bg = [];
   for (let x = -CW; x < CW - 1e-6; x += 0.25) { const b = new T.BoxGeometry(0.25, 0.06, 0.01); b.translate(x + 0.125, (netH(x) + netH(x + 0.25)) / 2 - 0.03, 0); bg.push(b); }
   G.net.add(new T.Mesh(mergeGeometries(bg), M.netBand));
-  for (const sx of [-CW, CW]) { const p = new T.Mesh(new T.CylinderGeometry(0.045, 0.045, 0.95, 10), M.steel); p.position.set(sx, 0.475, 0); p.castShadow = true; G.net.add(p); }
-
-  G.feeder = new T.Group(); setV(G.feeder.position, 0, 9.4, 0); scene.add(G.feeder);
-  const fb = new T.Mesh(new T.BoxGeometry(0.7, 0.85, 0.5), new T.MeshStandardMaterial({ color: 0x3c4554, roughness: 0.6, metalness: 0.3 }));
-  fb.position.y = 0.425; fb.castShadow = true; G.feeder.add(fb);
-  const hop = new T.Mesh(new T.CylinderGeometry(0.28, 0.18, 0.3, 14, 1, true), new T.MeshStandardMaterial({ color: 0x1a1e25, side: T.DoubleSide }));
-  hop.position.y = 1.0; G.feeder.add(hop);
-  const balls = new T.InstancedMesh(new T.SphereGeometry(0.034, 10, 8), M.ball, 18), r = srand(5), mt = new T.Matrix4();
-  for (let i = 0; i < 18; i++) { const a = r() * 6.3, d = r() * 0.2; mt.makeTranslation(Math.cos(a) * d, 1.0 + r() * 0.1, Math.sin(a) * d); balls.setMatrixAt(i, mt); }
-  G.feeder.add(balls);
-  for (const sx of [-0.22, 0.22]) for (const sz of [-0.15, 0.15]) { const wh = new T.Mesh(new T.CylinderGeometry(0.06, 0.06, 0.04, 12), M.steel); wh.rotation.z = Math.PI / 2; wh.position.set(sx, 0.06, sz); G.feeder.add(wh); }
+  const pg = []; for (const sx of [-CW, CW]) { const p = new T.CylinderGeometry(0.045, 0.045, 0.95, 10); p.translate(sx, 0.475, 0); pg.push(p); }
+  const posts = new T.Mesh(mergeGeometries(pg), M.steel); posts.castShadow = true; G.net.add(posts);
 }
 
 // ---------- Balle ----------
@@ -344,10 +312,10 @@ function updateBall() {
   trail.instanceMatrix.needsUpdate = true;
 }
 
-// ---------- Pala (géométrie) ----------
-const RK = { frame: 0xe8573d };
-function buildRacket() {
-  const T = THREE, grp = new T.Group();
+// ---------- Pala (géométrie partagée, couleur de cadre par joueur) ----------
+const RK = {};
+function racketParts() {
+  const T = THREE;
   // tamis en goutte : plus large en haut, rétréci vers le cœur
   const shape = new T.Shape(), N = 64, HC = 0.27;   // centre du tamis à 27 cm du milieu du grip
   for (let i = 0; i <= N; i++) {
@@ -360,56 +328,104 @@ function buildRacket() {
     const uu = u + (Math.round(v / 0.026) & 1 ? 0.013 : 0);
     if ((uu / 0.095) ** 2 + (v / 0.125) ** 2 < 1) { const h = new T.Path(); h.absarc(uu, HC + v, 0.0062, 0, Math.PI * 2, true); shape.holes.push(h); }
   }
-  const head = new T.ExtrudeGeometry(shape, { depth: 0.03, bevelEnabled: true, bevelThickness: 0.004, bevelSize: 0.006, bevelSegments: 2, curveSegments: 6 });
-  head.translate(0, 0, -0.015);
+  RK.head = new T.ExtrudeGeometry(shape, { depth: 0.03, bevelEnabled: true, bevelThickness: 0.004, bevelSize: 0.006, bevelSegments: 2, curveSegments: 6 });
+  RK.head.translate(0, 0, -0.015);
+  // cœur (deux bras) + col : une seule géométrie
+  const fg = [];
+  for (const sd of [-1, 1]) {
+    const a = new T.Vector3(sd * 0.012, 0.065, 0), b = new T.Vector3(sd * 0.07, HC - 0.135, 0);
+    const l = a.distanceTo(b), c = new T.CylinderGeometry(0.012, 0.014, l, 8); c.scale(1, 1, 1.6);
+    c.applyQuaternion(new T.Quaternion().setFromUnitVectors(new T.Vector3(0, 1, 0), b.clone().sub(a).normalize()));
+    c.translate((a.x + b.x) / 2, (a.y + b.y) / 2, 0); fg.push(c);
+  }
+  const neck = new T.CylinderGeometry(0.013, 0.016, 0.03, 10); neck.translate(0, 0.083, 0); fg.push(neck);
+  RK.frameParts = mergeGeometries(fg);
+  const grip = new T.CylinderGeometry(0.017, 0.019, 0.14, 12); grip.scale(1, 1, 0.8); RK.grip = grip;
+  const butt = new T.CylinderGeometry(0.022, 0.02, 0.018, 12); butt.translate(0, -0.078, 0);
+  const strap = new T.TorusGeometry(0.06, 0.0035, 6, 24); strap.scale(0.6, 1, 1); strap.translate(0, -0.14, 0.01);
+  RK.dark = mergeGeometries([butt.toNonIndexed(), strap.toNonIndexed()]);
   const faceTex = canvasTex(256, 300, (x, w, h) => {
     const g = x.createLinearGradient(0, 0, w, h); g.addColorStop(0, '#3a3f4a'); g.addColorStop(0.5, '#1b1e26'); g.addColorStop(1, '#2b2f38'); x.fillStyle = g; x.fillRect(0, 0, w, h);
-    // trame carbone
     x.globalAlpha = 0.18; for (let i = 0; i < w; i += 4) for (let j = 0; j < h; j += 4) { x.fillStyle = ((i + j) / 4) & 1 ? '#000' : '#555'; x.fillRect(i, j, 4, 4); }
-    x.globalAlpha = 0.9; x.fillStyle = '#e8573d';
+    x.globalAlpha = 0.9; x.fillStyle = '#ffffff';
     x.beginPath(); for (let i = 0; i <= 20; i++) { const u = i / 20 * w; x.lineTo(u, h * 0.30 + Math.cos(i / 20 * 4) * 18); }
     for (let i = 20; i >= 0; i--) { const u = i / 20 * w; x.lineTo(u, h * 0.21 + Math.cos(i / 20 * 4) * 18); } x.fill();
     x.fillStyle = '#f2efe6'; x.globalAlpha = 0.85; x.fillRect(0, h * 0.34, w, 3);
   }, { clamp: true });
   faceTex.repeat.set(1 / 0.27, 1 / 0.31); faceTex.offset.set(0.5, 0.5 - HC / 0.31);
-  const faceMat = new T.MeshStandardMaterial({ map: faceTex, roughness: 0.35, metalness: 0.2 });
-  const frameMat = new T.MeshStandardMaterial({ color: RK.frame, roughness: 0.3, metalness: 0.25 });
-  const hm = new T.Mesh(head, [faceMat, frameMat]); hm.castShadow = true; grp.add(hm);
-  // cœur : deux bras du manche vers le tamis
-  for (const sd of [-1, 1]) {
-    const a = new T.Vector3(sd * 0.012, 0.065, 0), b = new T.Vector3(sd * 0.07, HC - 0.135, 0);
-    const l = a.distanceTo(b), c = new T.Mesh(new T.CylinderGeometry(0.012, 0.014, l, 8), frameMat);
-    c.position.copy(a).add(b).multiplyScalar(0.5); c.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), b.clone().sub(a).normalize()); c.scale.z = 1.6; c.castShadow = true; grp.add(c);
-  }
-  // manche + grip blanc enroulé + dragonne
+  RK.faceTex = faceTex;
   const gripTex = canvasTex(64, 128, (x, w, h) => { x.fillStyle = '#efeee9'; x.fillRect(0, 0, w, h); x.strokeStyle = 'rgba(0,0,0,0.12)'; x.lineWidth = 3;
     for (let j = -h; j < h * 2; j += 14) { x.beginPath(); x.moveTo(0, j); x.lineTo(w, j + 18); x.stroke(); } });
-  const grip = new T.Mesh(new T.CylinderGeometry(0.017, 0.019, 0.14, 12), new T.MeshStandardMaterial({ map: gripTex, roughness: 0.9 }));
-  grip.position.y = 0; grip.scale.z = 0.8; grp.add(grip);
-  const neck = new T.Mesh(new T.CylinderGeometry(0.013, 0.016, 0.03, 10), frameMat); neck.position.y = 0.083; grp.add(neck);
-  const butt = new T.Mesh(new T.CylinderGeometry(0.022, 0.02, 0.018, 12), new T.MeshStandardMaterial({ color: 0x22252c, roughness: 0.5 })); butt.position.y = -0.078; grp.add(butt);
-  const strap = new T.Mesh(new T.TorusGeometry(0.06, 0.0035, 6, 24), new T.MeshStandardMaterial({ color: 0x111317, roughness: 0.7 }));
-  strap.position.set(0, -0.14, 0.01); strap.scale.set(0.6, 1, 1); grp.add(strap);
+  RK.gripMat = new T.MeshStandardMaterial({ map: gripTex, roughness: 0.9 });
+  RK.darkMat = new T.MeshStandardMaterial({ color: 0x1b1d22, roughness: 0.6 });
+}
+function buildRacket(color) {
+  const T = THREE, grp = new T.Group();
+  if (!RK.head) racketParts();
+  const frameMat = new T.MeshStandardMaterial({ color, roughness: 0.3, metalness: 0.25 });
+  const faceMat = new T.MeshStandardMaterial({ map: RK.faceTex, color: new T.Color(color).lerp(new T.Color(0xffffff), 0.35), roughness: 0.35, metalness: 0.2 });
+  const hm = new T.Mesh(RK.head, [faceMat, frameMat]); hm.castShadow = true; grp.add(hm);
+  const fp = new T.Mesh(RK.frameParts, frameMat); fp.castShadow = true; grp.add(fp);
+  grp.add(new T.Mesh(RK.grip, RK.gripMat), new T.Mesh(RK.dark, RK.darkMat));
   scene.add(grp);
   return grp;
 }
 
-// ---------- Personnage ----------
-const P = { ready: false };
-async function loadPlayer() {
-  const T = THREE;
-  const gltf = await new GLTFLoader().loadAsync('assets/valentin.glb');
-  const root = gltf.scene;
-  root.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false;
-    if (o.material) { o.material.roughness = 0.75; o.material.metalness = 0; } } });
-  const scale = 1.98 / 1.81;
-  root.scale.setScalar(scale); root.rotation.y = Math.PI;   // le modèle regarde +Z, on le tourne vers le filet (-Z)
+// ---------- Personnages ----------
+// Modèles : assets/valentin.glb (Superhero_Male peint) et assets/agathe.glb (Superhero_Female peint) ; les adversaires
+// sont des clones du modèle masculin avec leur propre texture (même squelette pour tous : même animation).
+const LOOKS = {
+  valentin: { glb: 'valentin', frame: 0xe8573d, H: 1.81 },
+  agathe: { glb: 'agathe', frame: 0x2aa7a0, H: 1.767, tail: 0x5a3b26 },
+  santome: { glb: 'valentin', tex: 'assets/santome.jpg', frame: 0xf2c230, H: 1.81 },
+  barral: { glb: 'valentin', tex: 'assets/barral.jpg', frame: 0x2d6fd6, H: 1.81 }
+};
+const PL = [];   // une instance par joueur du moteur (même ordre que S.players)
+let playersReady = false;
+const CHILD = { pelvis: 'spine_01', spine_01: 'spine_02', spine_02: 'spine_03', spine_03: 'neck_01', neck_01: 'Head',
+  upperarm_r: 'lowerarm_r', lowerarm_r: 'hand_r', hand_r: 'middle_01_r', upperarm_l: 'lowerarm_l', lowerarm_l: 'hand_l', hand_l: 'middle_01_l',
+  thigh_r: 'calf_r', calf_r: 'foot_r', foot_r: 'ball_r', thigh_l: 'calf_l', calf_l: 'foot_l', foot_l: 'ball_l' };
+
+async function loadPlayers() {
+  const T = THREE, loader = new GLTFLoader(), texLoader = new T.TextureLoader();
+  const need = [...new Set(S.players.map(p => (LOOKS[p.model] || LOOKS.valentin).glb))];
+  const glbs = {};
+  await Promise.all(need.map(async n => { glbs[n] = await loader.loadAsync(`assets/${n}.glb`); }));
+  const texs = {};
+  await Promise.all(S.players.map(async p => { const L = LOOKS[p.model]; if (L && L.tex && !texs[L.tex]) {
+    const t = await texLoader.loadAsync(L.tex); t.flipY = false; t.colorSpace = T.SRGBColorSpace; t.anisotropy = 4; texs[L.tex] = t; } }));
+  const used = {};
+  for (const p of S.players) {
+    const L = LOOKS[p.model] || LOOKS.valentin, src = glbs[L.glb];
+    const root = used[L.glb] ? cloneSkinned(src.scene) : src.scene; used[L.glb] = true;
+    root.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false;
+      if (o.material) { o.material = o.material.clone(); o.material.roughness = 0.75; o.material.metalness = 0;
+        if (L.tex && o.material.map && o.material.map.image && o.material.map.image.width >= 512) o.material.map = texs[L.tex]; } } });
+    PL.push(makeInstance(root, p, L));
+  }
+  playersReady = true;
+}
+
+function makeInstance(root, pl, L) {
+  const T = THREE, P = { pl };
+  const scale = pl.h / L.H;
+  root.scale.setScalar(scale); root.rotation.y = 0; root.position.set(0, 0, 0);
   scene.add(root); root.updateMatrixWorld(true);
   const bones = {}; root.traverse(o => { if (o.isBone) bones[o.name] = o; });
-  P.root = root; P.bones = bones; P.scale = scale;
-  // pose de repos : quaternions monde, positions, et quaternions locaux
+  // queue de cheval (modèle féminin chauve) : petite géométrie attachée à l'os de la tête, construite au repos (face +Z)
+  if (L.tail) {
+    const hd = bones.Head, inv = hd.matrixWorld.clone().invert(), k = L.H / 1.767 * scale;
+    const g1 = new T.SphereGeometry(0.052, 12, 9); g1.scale(1, 0.9, 0.85); g1.translate(0, 1.665, -0.105);
+    const g2 = new T.CylinderGeometry(0.034, 0.012, 0.24, 9, 3); g2.translate(0, -0.12, 0); g2.rotateX(-0.28); g2.translate(0, 1.655, -0.13);
+    const hair = mergeGeometries([g1.toNonIndexed(), g2.toNonIndexed()]); hair.scale(k, k, k); hair.applyMatrix4(inv);
+    const m = new T.Mesh(hair, new T.MeshStandardMaterial({ color: L.tail, roughness: 0.8 })); m.castShadow = true; hd.add(m);
+  }
+  // le modèle regarde +Z : on le tourne vers le filet (équipe du bas) ou vers nous (équipe du fond)
+  root.rotation.y = pl.team ? 0 : Math.PI;
+  root.updateMatrixWorld(true);
+  P.root = root; P.bones = bones; P.scale = scale; P.face = pl.team ? Math.PI : 0;
   P.rest = {};
-  for (const [n, b] of Object.entries(bones)) P.rest[n] = { qw: b.getWorldQuaternion(new T.Quaternion()), p: b.getWorldPosition(new T.Vector3()), ql: b.quaternion.clone(), pl: b.position.clone() };
+  for (const [n, b] of Object.entries(bones)) P.rest[n] = { qw: b.getWorldQuaternion(new T.Quaternion()), p: b.getWorldPosition(new T.Vector3()), ql: b.quaternion.clone() };
   const rp = n => P.rest[n].p;
   P.L0 = rp('thigh_l').clone().sub(rp('thigh_r')).normalize();             // gauche du personnage au repos
   P.len = {
@@ -418,18 +434,11 @@ async function loadPlayer() {
     th: rp('thigh_r').distanceTo(rp('calf_r')), ca: rp('calf_r').distanceTo(rp('foot_r'))
   };
   P.pelvisH = rp('pelvis').y; P.ankleH = rp('foot_r').y;
-  // directions de repos (vers l'enfant) pour les os pilotés
-  const child = { pelvis: 'spine_01', spine_01: 'spine_02', spine_02: 'spine_03', spine_03: 'neck_01', neck_01: 'Head',
-    upperarm_r: 'lowerarm_r', lowerarm_r: 'hand_r', hand_r: 'middle_01_r', upperarm_l: 'lowerarm_l', lowerarm_l: 'hand_l', hand_l: 'middle_01_l',
-    thigh_r: 'calf_r', calf_r: 'foot_r', foot_r: 'ball_r', thigh_l: 'calf_l', calf_l: 'foot_l', foot_l: 'ball_l' };
-  P.d0 = {}; for (const [a, c] of Object.entries(child)) P.d0[a] = rp(c).clone().sub(rp(a)).normalize();
+  P.d0 = {}; for (const [a, c] of Object.entries(CHILD)) P.d0[a] = rp(c).clone().sub(rp(a)).normalize();
   P.d0.Head = new T.Vector3(0, 1, 0);
-  // charnières de repos : coude (bras en T, paume vers le bas : le coude se plie vers l'avant)
-  const FWD = new T.Vector3(0, 0, -1);
-  P.h0 = {
-    armR: P.d0.upperarm_r.clone().cross(FWD).normalize(), armL: P.d0.upperarm_l.clone().cross(FWD).normalize(),
-    leg: P.L0.clone()
-  };
+  // charnières de repos : coude (bras en T, paume vers le bas : le coude se plie vers l'avant du personnage)
+  const FWD = new T.Vector3(0, 0, pl.team ? 1 : -1);
+  P.h0 = { armR: P.d0.upperarm_r.clone().cross(FWD).normalize(), armL: P.d0.upperarm_l.clone().cross(FWD).normalize(), leg: P.L0.clone() };
   P.palm0 = new T.Vector3(0, -1, 0);
   // doigts : main droite serrée sur le grip, main gauche détendue
   const curl = (side, ang, thumbAng) => {
@@ -443,8 +452,8 @@ async function loadPlayer() {
     }
   };
   curl('r', 1.45, 0.9); curl('l', 0.35, 0.2);
-  P.racket = buildRacket();
-  P.ready = true;
+  P.racket = buildRacket(L.frame);
+  return P;
 }
 
 const _b0 = new THREE.Matrix4(), _b1 = new THREE.Matrix4(), _qa = new THREE.Quaternion(), _qp = new THREE.Quaternion(), _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3();
@@ -453,7 +462,7 @@ function basis(m, d, s) {   // base orthonormée (d, s⊥, d×s)
   return m.makeBasis(_v1, _v2, _v3);
 }
 // oriente un os en monde : sa direction de repos d0 → d1, son axe secondaire s0 → s1
-function aimBone(name, d1, s1, s0) {
+function aimBone(P, name, d1, s1, s0) {
   const b = P.bones[name], r = P.rest[name];
   basis(_b0, P.d0[name], s0); basis(_b1, d1, s1);
   _b1.multiply(_b0.transpose());
@@ -470,55 +479,54 @@ function ik(a, c, l1, l2, pole) {   // renvoie le coude/genou (THREE.Vector3)
   return { mid: a.clone().addScaledVector(dn, x).addScaledVector(p, h), end: a.clone().add(d) };
 }
 const UP = new THREE.Vector3(0, 1, 0);
-function updatePlayer(dt) {
-  if (!P.ready) return;
-  const T = THREE, pl = S.pl, sk = E.skeleton(pl), bn = P.bones, wp = n => bn[n].getWorldPosition(new T.Vector3());
-  // racine au sol sous le joueur, bassin à la bonne hauteur
+function updatePlayer(P) {
+  const T = THREE, pl = P.pl, sk = E.skeleton(pl), bn = P.bones, wp = n => bn[n].getWorldPosition(new T.Vector3());
+  const face = P.face, s = E.sg(pl);
   setV(P.root.position, pl.x, pl.y, 0);
   P.root.updateMatrixWorld(true);
-  const crouch = sk.ps.crouch;
+  const crouch = sk.ps.crouch * pl.k;
   const pelvisW = V(pl.x, pl.y, P.pelvisH - crouch * 1.1);
   bn.pelvis.position.copy(bn.pelvis.parent.worldToLocal(pelvisW.clone()));
-  // bassin et colonne : gauche = épaules (moteur), légère inclinaison vers l'avant
-  const left = (a) => { const r = E.v3.rotZ([1, 0, 0], a); return V(-r[0], -r[1], 0).normalize(); };
-  const lean = 0.18 + crouch * 0.9 + sk.ps.run * 0.12;
-  const fwd = a => { const r = E.v3.rotZ([0, 1, 0], a); return V(r[0], r[1], 0); };
+  // directions (angle local du moteur → monde, en tenant compte du sens du joueur)
+  const left = a => { const r = E.v3.rotZ([1, 0, 0], a + face); return V(-r[0], -r[1], 0).normalize(); };
+  const lean = 0.18 + sk.ps.crouch * 0.9 + sk.ps.run * 0.12;
+  const fwd = a => { const r = E.v3.rotZ([0, 1, 0], a + face); return V(r[0], r[1], 0); };
   const upLean = a => UP.clone().multiplyScalar(Math.cos(lean)).addScaledVector(fwd(a), Math.sin(lean)).normalize();
   const L0 = P.L0;
-  aimBone('pelvis', upLean(sk.hipYaw).lerp(UP, 0.6).normalize(), left(sk.hipYaw), L0);
+  aimBone(P, 'pelvis', upLean(sk.hipYaw).lerp(UP, 0.6).normalize(), left(sk.hipYaw), L0);
   const yaws = [sk.hipYaw + (sk.yaw - sk.hipYaw) * 0.4, sk.hipYaw + (sk.yaw - sk.hipYaw) * 0.75, sk.yaw];
-  ['spine_01', 'spine_02', 'spine_03'].forEach((n, i) => aimBone(n, upLean(yaws[i]), left(yaws[i]), L0));
+  ['spine_01', 'spine_02', 'spine_03'].forEach((n, i) => aimBone(P, n, upLean(yaws[i]), left(yaws[i]), L0));
   // tête : regarde la balle (limité)
   const b = S.ball, hp = wp('Head');
-  let look = Math.atan2(-(b.x - pl.x), Math.max(0.3, b.y - pl.y));   // angle de lacet vers la balle
+  const lx = s * (b.x - pl.x), ly = s * (b.y - pl.y);
+  let look = Math.atan2(-lx, Math.max(0.3, ly));
   look = Math.max(sk.yaw - 1.1, Math.min(sk.yaw + 1.1, look));
-  aimBone('neck_01', upLean(sk.yaw * 0.5 + look * 0.5).lerp(UP, 0.5).normalize(), left(sk.yaw * 0.5 + look * 0.5), L0);
-  const pitch = Math.atan2(b.z - hp.y, Math.max(0.5, Math.hypot(b.x - pl.x, b.y - pl.y)));
+  aimBone(P, 'neck_01', upLean(sk.yaw * 0.5 + look * 0.5).lerp(UP, 0.5).normalize(), left(sk.yaw * 0.5 + look * 0.5), L0);
+  const pitch = Math.atan2(b.z - hp.y, Math.max(0.5, Math.hypot(lx, ly)));
   const hu = UP.clone().multiplyScalar(Math.cos(-pitch * 0.4 + 0.05)).addScaledVector(fwd(look), Math.sin(-pitch * 0.4 + 0.05)).normalize();
-  aimBone('Head', hu, left(look), L0);
+  aimBone(P, 'Head', hu, left(look), L0);
 
-  // bras droit : IK (longueurs du modèle) vers le poignet du moteur, coude orienté comme le moteur
+  // bras : IK (longueurs du modèle) vers les poignets du moteur, coudes orientés comme le moteur
   const arm = (side, wrE, elE, shE) => {
-    const s = side === 'r', up = s ? 'upperarm_r' : 'upperarm_l', lo = s ? 'lowerarm_r' : 'lowerarm_l';
+    const r = side === 'r', up = r ? 'upperarm_r' : 'upperarm_l', lo = r ? 'lowerarm_r' : 'lowerarm_l';
     const shW = wp(up), tgt = fromE(wrE).add(shW.clone().sub(fromE(shE)));   // décalage épaule modèle/moteur
     const pole = fromE(elE).sub(fromE(shE)).normalize();
-    const sol = ik(shW, tgt, s ? P.len.upR : P.len.upL, s ? P.len.loR : P.len.loL, pole);
+    const sol = ik(shW, tgt, r ? P.len.upR : P.len.upL, r ? P.len.loR : P.len.loL, pole);
     const dU = sol.mid.clone().sub(shW).normalize(), dF = sol.end.clone().sub(sol.mid).normalize();
     let h = dU.clone().cross(dF); const bend = h.length();
     const hFallback = dU.clone().cross(pole.clone().negate()).normalize();
     h = bend > 0.15 ? h.normalize() : hFallback.lerp(h.normalize(), bend / 0.15).normalize();
-    const h0 = s ? P.h0.armR : P.h0.armL;
-    aimBone(up, dU, h, h0); aimBone(lo, dF, h, h0);
+    const h0 = r ? P.h0.armR : P.h0.armL;
+    aimBone(P, up, dU, h, h0); aimBone(P, lo, dF, h, h0);
     return { dF, end: sol.end };
   };
   const ra = arm('r', sk.wrR, sk.elR, sk.shR);
   arm('l', sk.wrL, sk.elL, sk.shL);
   // main droite tenant la pala : pouce vers le tamis, paume vers la face
-  const rf = E.racketFrame(sk.wrR, sk.rkAx), a = fromE(rf.a).normalize(), n = fromE(rf.n).normalize();
+  const rf = E.racketFrame(sk.wrR, sk.rkAx, s), a = fromE(rf.a).normalize(), n = fromE(rf.n).normalize();
   const dH = n.clone().cross(a).normalize().lerp(ra.dF, 0.35).normalize();
-  aimBone('hand_r', dH, n, P.palm0);
-  aimBone('hand_l', wp('hand_l').sub(wp('lowerarm_l')).normalize(), UP.clone().negate().lerp(left(sk.yaw), 0.5), P.palm0);
-  // pala dans la main droite
+  aimBone(P, 'hand_r', dH, n, P.palm0);
+  aimBone(P, 'hand_l', wp('hand_l').sub(wp('lowerarm_l')).normalize(), UP.clone().negate().lerp(left(sk.yaw), 0.5), P.palm0);
   const palm = wp('hand_r').addScaledVector(dH, 0.075 * P.scale).addScaledVector(n, 0.02);
   P.racket.position.copy(palm);
   const bx = a.clone().cross(n).normalize();   // X = a × n (base directe X, Y=a, Z=n)
@@ -528,17 +536,18 @@ function updatePlayer(dt) {
   // jambes : IK vers les pieds du moteur, genoux dans la direction du moteur
   for (const sd of ['r', 'l']) {
     const lg = sk.legs[sd === 'r' ? 'R' : 'L'], th = 'thigh_' + sd, ca = 'calf_' + sd, ft = 'foot_' + sd;
-    const hipW = wp(th), f = lg.foot, tgt = V(f[0], f[1], f[2] - 0.09 + P.ankleH);
+    const hipW = wp(th), f = lg.foot, tgt = V(f[0], f[1], f[2] - 0.09 * pl.k + P.ankleH);
     const pole = fromE(lg.knee).sub(fromE(lg.hip)).normalize().add(fwd(sk.hipYaw).multiplyScalar(0.6)).normalize();
     const sol = ik(hipW, tgt, P.len.th, P.len.ca, pole);
     const dT = sol.mid.clone().sub(hipW).normalize(), dS = sol.end.clone().sub(sol.mid).normalize();
     let h = dT.clone().cross(dS); const bend = h.length();
     h = bend > 0.08 ? h.normalize() : left(sk.hipYaw);
-    aimBone(th, dT, h, P.h0.leg); aimBone(ca, dS, h, P.h0.leg);
-    const toe = fwd(sk.hipYaw + (sd === 'r' ? -0.25 : 0.25)).multiplyScalar(1).add(new T.Vector3(0, -0.45, 0)).normalize();
-    aimBone(ft, toe, left(sk.hipYaw), P.h0.leg);
+    aimBone(P, th, dT, h, P.h0.leg); aimBone(P, ca, dS, h, P.h0.leg);
+    const toe = fwd(sk.hipYaw + (sd === 'r' ? -0.25 : 0.25)).add(new T.Vector3(0, -0.45, 0)).normalize();
+    aimBone(P, ft, toe, left(sk.hipYaw), P.h0.leg);
   }
 }
+function updatePlayers() { if (playersReady) for (const P of PL) updatePlayer(P); }
 
 // ---------- Caméra ----------
 function applyProjection() {
@@ -562,9 +571,8 @@ function resize() {
 let perfN = 0, perfT = 0, lastT = 0;
 function frame(now, dt) {
   syncCamera();
-  modes();
   updateBall();
-  updatePlayer(dt || 0);
+  updatePlayers();
   renderer.render(scene, camera);
   // résolution adaptative
   if (++perfN > 20) perfT += now - lastT;
@@ -581,14 +589,13 @@ async function init(canvas) {
   scene = new THREE.Scene();
   scene.fog = new THREE.Fog(0x1f2338, 30, 110);
   camera = new THREE.PerspectiveCamera(50, 1, 0.1, 500); camera.matrixAutoUpdate = true;
-  materials(); buildEnvironment(); buildSky(); buildCourt(); buildModes(); buildBall();
+  materials(); buildEnvironment(); buildSky(); buildCourt(); buildNet(); buildBall();
   resize(); addEventListener('resize', resize);
-  await loadPlayer();
+  await loadPlayers();
 }
 function project(x, y, z) {   // pour les tests : point monde → pixels écran
   const v = V(x, y, z).project(camera); return [(v.x + 1) / 2 * W, (1 - v.y) / 2 * H, F / V(x, y, z).applyMatrix4(camera.matrixWorldInverse).negate().z];
 }
-function modes() { const wall = S.mode === 'wall'; G.wall.visible = wall; G.net.visible = !wall; G.feeder.visible = !wall; }
-function draw() { syncCamera(); modes(); updateBall(); updatePlayer(0); renderer.render(scene, camera); }
+function draw() { syncCamera(); updateBall(); updatePlayers(); renderer.render(scene, camera); }
 const info = () => `${renderer.info.render.calls} appels · ${(renderer.info.render.triangles / 1000).toFixed(0)}k tri · ×${DPR}`;
-export default { init, frame, applyCam, resize, draw, P: project, info, canvas: () => cv, three: () => ({ renderer, scene, camera }) };
+export default { init, frame, applyCam, resize, draw, P: project, info, players: () => PL, canvas: () => cv, three: () => ({ renderer, scene, camera }) };

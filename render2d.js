@@ -291,7 +291,7 @@ function drawFront() {
   vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,10,0.55)');
   g.fillStyle = vg; g.fillRect(0, 0, W, H);
 }
-function buildLayers() { LAY.sky = null; buildSky(); if (PISTA.CAM.mode !== 'classic') return; buildBack(); buildNet(); buildTrainingWall(); buildFront(); }
+function buildLayers() { LAY.sky = null; buildSky(); if (PISTA.CAM.mode !== 'classic') return; buildBack(); buildNet(); buildFront(); }
 
 // --- objets dynamiques ---
 function softShadow(x, y, rx, alpha) {
@@ -328,53 +328,38 @@ const PAL = {};
 function pal(h) { return PAL[h] || (PAL[h] = { hi: tone(h, 0.28), base: h, lo: tone(h, -0.42) }); }
 const LDIR = [-0.55, -0.83];   // direction écran vers la lumière
 // Construit la liste des volumes (monde) pour le tri en profondeur
+const LOOK = {   // couleurs par joueur (rendu 2D de secours)
+  valentin: { shirt: SHIRT, shorts: SHORTS, hair: HAIR, name: 'VALENTIN', num: '7' },
+  agathe: { shirt: SHIRT, shorts: SHORTS, hair: '#5a3b26', name: 'AGATHE', num: '8' },
+  santome: { shirt: '#c0392b', shorts: '#2a2d33', hair: '#1c1714', name: 'SANTOMÉ', num: '3' },
+  barral: { shirt: '#c0392b', shorts: '#2a2d33', hair: '#8a6a3e', name: 'BARRAL', num: '11' }
+};
 function buildBody(pl) {
-  const ps = playerPose(pl), c = ps.crouch, X = pl.x, Y = pl.y;
-  const Wd = v => [X + v[0], Y + v[1], v[2]];
-  const yaw = ps.yaw, hipYaw = yaw * 0.35;
-  const pelvis = [0, 0, 1.05 - c];
-  const chest = [0, 0.03, 1.60 - c];
-  const shR = add3(chest, rotZ([0.235, 0, 0], yaw)), shL = add3(chest, rotZ([-0.235, 0, 0], yaw));
-  const hpR = add3(pelvis, rotZ([0.125, 0, 0], hipYaw)), hpL = add3(pelvis, rotZ([-0.125, 0, 0], hipYaw));
-  // jambes : course alternée dans le sens du déplacement
-  const ph = pl.gait || 0, mv = ps.sp > 0.2 ? [pl.vx / ps.sp, pl.vy / ps.sp] : [0, 0];
+  const sk = PISTA.skeleton(pl), L = LOOK[pl.model] || LOOK.valentin, k = pl.k, up = (v, d) => add3(v, [0, 0, d]);
   const parts = [];
-  for (const [sd, hp] of [[1, hpR], [-1, hpL]]) {
-    const k = Math.sin(ph + (sd > 0 ? 0 : Math.PI)) * ps.run, lift = Math.max(0, Math.cos(ph + (sd > 0 ? 0 : Math.PI))) * ps.run;
-    const foot = [hp[0] + sd * 0.17 + mv[0] * k * 0.38, hp[1] + mv[1] * k * 0.38 + 0.02, 0.09 + lift * 0.16];
-    const [knee] = ik2(hp, foot, 0.50, 0.47, [sd * 0.25, 1, 0.1]);
-    const mid = lerp3(hp, knee, 0.5);
-    parts.push({ t: 'cap', a: Wd(add3(hp, [0, 0, 0.03])), b: Wd(mid), r: 0.098, col: SHORTS });
-    parts.push({ t: 'cap', a: Wd(mid), b: Wd(knee), r: 0.086, col: SKIN });
-    parts.push({ t: 'cap', a: Wd(knee), b: Wd(lerp3(knee, foot, 0.45)), r: 0.074, col: SKIN });
-    parts.push({ t: 'cap', a: Wd(lerp3(knee, foot, 0.4)), b: Wd(foot), r: 0.056, col: SKIN });
-    parts.push({ t: 'cap', a: Wd(add3(foot, [0, 0, 0.11])), b: Wd(foot), r: 0.058, col: '#f1f1ee' });
-    parts.push({ t: 'shoe', a: Wd(add3(foot, [0, -0.07, -0.03])), b: Wd(add3(foot, [0, 0.19, -0.05])), r: 0.058 });
+  for (const nm of ['R', 'L']) {
+    const { hip: hp, knee, foot } = sk.legs[nm], mid = lerp3(hp, knee, 0.5), fw = PISTA.toL(pl, 0, 1);
+    parts.push({ t: 'cap', a: up(hp, 0.03), b: mid, r: 0.098 * k, col: L.shorts });
+    parts.push({ t: 'cap', a: mid, b: knee, r: 0.086 * k, col: SKIN });
+    parts.push({ t: 'cap', a: knee, b: lerp3(knee, foot, 0.45), r: 0.074 * k, col: SKIN });
+    parts.push({ t: 'cap', a: lerp3(knee, foot, 0.4), b: foot, r: 0.056 * k, col: SKIN });
+    parts.push({ t: 'cap', a: up(foot, 0.11), b: foot, r: 0.058 * k, col: '#f1f1ee' });
+    parts.push({ t: 'shoe', a: add3(foot, [-0.07 * fw[0], -0.07 * fw[1], -0.03]), b: add3(foot, [0.19 * fw[0], 0.19 * fw[1], -0.05]), r: 0.058 * k });
   }
-  // bassin / short
-  parts.push({ t: 'poly', pts: [add3(hpL, [-0.05, 0, 0.1]), add3(hpR, [0.05, 0, 0.1]), add3(hpR, [0.07, 0, -0.12]), add3(hpL, [-0.07, 0, -0.12])].map(Wd), col: SHORTS });
-  // torse (polygone arrondi)
-  const out = (p, k) => add3(p, mul3(nrm3(sub3(p, chest)), k));
-  const tor = [add3(shL, [0, 0, 0.05]), add3(shR, [0, 0, 0.05]), add3(lerp3(shR, hpR, 0.3), rotZ([0.03, 0, 0], yaw)),
-    add3(hpR, [0.03, 0, 0.05]), add3(hpL, [-0.03, 0, 0.05]), add3(lerp3(shL, hpL, 0.3), rotZ([-0.03, 0, 0], yaw))].map(Wd);
-  parts.push({ t: 'torso', pts: tor, col: SHIRT, yaw, back: Wd(add3(lerp3(chest, pelvis, 0.35), rotZ([0, -0.13, 0], yaw))) });
-  // cou + tête
-  const neck = [0, 0.02, 1.70 - c], head = [0, 0.05, 1.855 - c];
-  parts.push({ t: 'cap', a: Wd(chest), b: Wd(neck), r: 0.062, col: SKIN });
-  parts.push({ t: 'head', c: Wd(head), r: 0.118, yaw: yaw * 0.25 });
-  // bras de frappe (droit) + pala
-  const wrR = ps.wr, [elR] = ik2(shR, wrR, 0.34, 0.30, [0.6, -0.4, -0.7]);
-  parts.push({ t: 'cap', a: Wd(shR), b: Wd(lerp3(shR, elR, 0.5)), r: 0.078, col: SHIRT });
-  parts.push({ t: 'cap', a: Wd(lerp3(shR, elR, 0.45)), b: Wd(elR), r: 0.064, col: SKIN });
-  parts.push({ t: 'cap', a: Wd(elR), b: Wd(wrR), r: 0.054, col: SKIN });
-  parts.push({ t: 'ball', c: Wd(wrR), r: 0.058, col: SKIN });
-  parts.push({ t: 'racket', w: Wd(wrR), ax: ps.ax });
-  // bras libre (gauche)
-  const wrL = ps.fh, [elL] = ik2(shL, wrL, 0.34, 0.30, [-0.6, -0.3, -0.7]);
-  parts.push({ t: 'cap', a: Wd(shL), b: Wd(lerp3(shL, elL, 0.5)), r: 0.078, col: SHIRT });
-  parts.push({ t: 'cap', a: Wd(lerp3(shL, elL, 0.45)), b: Wd(elL), r: 0.064, col: SKIN });
-  parts.push({ t: 'cap', a: Wd(elL), b: Wd(wrL), r: 0.054, col: SKIN });
-  parts.push({ t: 'ball', c: Wd(wrL), r: 0.056, col: SKIN });
+  const { hpL, hpR, shL, shR, chest } = sk;
+  parts.push({ t: 'poly', pts: [up(hpL, 0.1), up(hpR, 0.1), up(hpR, -0.12), up(hpL, -0.12)], col: L.shorts });
+  const tor = [up(shL, 0.05), up(shR, 0.05), lerp3(shR, hpR, 0.3), up(hpR, 0.05), up(hpL, 0.05), lerp3(shL, hpL, 0.3)];
+  parts.push({ t: 'torso', pts: tor, col: L.shirt, yaw: pl.team ? Math.PI : sk.yaw, back: sk.back, name: L.name, num: L.num });
+  parts.push({ t: 'cap', a: chest, b: sk.neck, r: 0.062 * k, col: SKIN });
+  parts.push({ t: 'head', c: sk.head, r: 0.118 * k, yaw: sk.yaw * 0.25 + sk.face, hair: L.hair });
+  const arm = (sh, el, wr) => {
+    parts.push({ t: 'cap', a: sh, b: lerp3(sh, el, 0.5), r: 0.078 * k, col: L.shirt });
+    parts.push({ t: 'cap', a: lerp3(sh, el, 0.45), b: el, r: 0.064 * k, col: SKIN });
+    parts.push({ t: 'cap', a: el, b: wr, r: 0.054 * k, col: SKIN });
+    parts.push({ t: 'ball', c: wr, r: 0.057 * k, col: SKIN });
+  };
+  arm(shR, sk.elR, sk.wrR); parts.push({ t: 'racket', w: sk.wrR, ax: sk.rkAx, fy: PISTA.sg(pl) });
+  arm(shL, sk.elL, sk.wrL);
   return parts;
 }
 function depthOf(p) {
@@ -439,12 +424,12 @@ function drawTorso(p) {
   if (s < 18) return;
   g.save(); g.translate(q[0], q[1]); g.scale(facing, 1);
   g.fillStyle = 'rgba(255,255,255,0.92)'; g.textAlign = 'center';
-  g.font = `800 ${0.075 * s}px -apple-system,Segoe UI,Roboto,sans-serif`; g.fillText('VALENTIN', 0, -0.1 * s);
-  g.font = `900 ${0.2 * s}px -apple-system,Segoe UI,Roboto,sans-serif`; g.fillText('7', 0, 0.1 * s);
+  g.font = `800 ${0.075 * s}px -apple-system,Segoe UI,Roboto,sans-serif`; g.fillText(p.name, 0, -0.1 * s);
+  g.font = `900 ${0.2 * s}px -apple-system,Segoe UI,Roboto,sans-serif`; g.fillText(p.num, 0, 0.1 * s);
   g.restore();
 }
 function drawHead(p) {
-  const r = drawSphere(p.c, p.r, HAIR); if (!r) return;
+  const r = drawSphere(p.c, p.r, p.hair || HAIR); if (!r) return;
   const [q, rp] = r;
   // oreilles
   for (const sd of [-1, 1]) {
@@ -479,8 +464,9 @@ const RK_HOLES = (() => {
 function drawRacket(p) {
   const a = p.ax, W0 = p.w;
   // normale de la face : orientée vers le filet, orthogonalisée par rapport au manche
-  let n = sub3([0, 1, 0], mul3(a, a[1]));
-  if (len3(n) < 0.2) n = sub3([1, 0, 0], mul3(a, a[0]));
+  const fy = p.fy || 1;
+  let n = sub3([0, fy, 0], mul3(a, a[1] * fy));
+  if (len3(n) < 0.2) n = sub3([fy, 0, 0], mul3(a, a[0] * fy));
   n = nrm3(n);
   const b = nrm3(crs3(a, n));
   const H = add3(W0, mul3(a, 0.315));
@@ -543,8 +529,7 @@ function drawPlayerShadow(parts) {
   }
   g.restore();
 }
-function drawPlayer() {
-  const pl = S.pl;
+function drawPlayer(pl) {
   softShadow(pl.x, pl.y, 0.5, 0.42);
   const parts = buildBody(pl);
   drawPlayerShadow(parts);
@@ -566,13 +551,13 @@ function draw() {
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   const live = PISTA.CAM.mode !== 'classic';
   if (live) drawBack(); else ctx.drawImage(LAY.back, 0, 0, W, H);
-  const b = S.ball, far = b.y >= 0;
-  if (S.mode === 'feeder') drawFeeder();
-  if (far) drawBall();
-  if (live) { if (S.mode === 'wall') drawTrainingWall(); else drawNet(); }
-  else ctx.drawImage(S.mode === 'wall' ? LAY.twall : LAY.net, 0, 0, W, H);
-  if (!far && b.y < S.pl.y) { drawPlayer(); drawBall(); }
-  else { if (!far) drawBall(); drawPlayer(); }
+  const b = S.ball;
+  // fond → avant : joueurs du fond, balle si au fond, filet, joueurs/balle de notre camp triés par profondeur
+  const items = S.players.map(p => ({ y: p.y, f: () => drawPlayer(p) })).concat([{ y: b.y + 0.05, f: drawBall }]);
+  items.sort((u, v) => v.y - u.y);
+  for (const it of items) if (it.y >= 0) it.f();
+  if (live) drawNet(); else ctx.drawImage(LAY.net, 0, 0, W, H);
+  for (const it of items) if (it.y < 0) it.f();
   if (live) drawFront(); else ctx.drawImage(LAY.front, 0, 0, W, H);
 }
 function drawFeeder() {

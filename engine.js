@@ -1,15 +1,17 @@
-/* Padel en Sevilla — moteur : physique, état, logique de jeu, IA de déplacement, poses.
-   Aucun dessin ici : le rendu (render2d.js ou render3d.js) lit l'état et les squelettes. */
+/* Padel en Sevilla — moteur : physique, état, règles, IA, poses.
+   Aucun dessin ici : le rendu (render2d.js ou render3d.js) lit l'état et les squelettes.
+   Monde (mètres) : x droite, y vers le fond (côté adverse y > 0), z hauteur.
+   Repère « local » d'un joueur : le même, tourné de 180° pour l'équipe du fond (son camp est toujours y < 0). */
 (() => {
 'use strict';
 
-// ---------- Monde (mètres) : x droite, y vers le fond, z hauteur ----------
+// ---------- Monde ----------
 const CW = 5, CL = 10;          // demi-largeur, demi-longueur
 const SERV = 6.95;              // lignes de service
 const R = 0.034;                // rayon de balle
 const G = 9.81, DRAG = 0.018;
 const BACK_GLASS = 3, BACK_TOP = 4;
-const WALL_H = 4;               // pared de entrenamiento
+const WALL_H = 4;               // (ancien mur d'entraînement, gardé pour les rendus)
 
 function sideProfile(y) {       // profil d'une paroi latérale à l'ordonnée y
   const a = Math.abs(y);
@@ -23,33 +25,62 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 let seed = 1234567;
 function rnd() { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; }
 const rr = (a, b) => a + (b - a) * rnd();
+const gauss = () => (rnd() + rnd() + rnd() - 1.5) * 1.15;
+
+// ---------- Équipes ----------
+// style : probabilités de choix de coups (IA) ; err : fautes directes ; speed : vitesse de course
+const TEAMS = [
+  { name: 'Valentin / Agathe', short: 'Nosotros',
+    style: { lob: 0.38, chiquita: 0.24, smash: 0.35, vibora: 0.35, err: 0.05, speed: 5.3 },
+    players: [
+      { name: 'Valentin', h: 1.98, home: -1, model: 'valentin', human: true, skill: 0.88 },   // revés (gauche)
+      { name: 'Agathe', h: 1.70, home: 1, model: 'agathe', skill: 0.8 }                       // drive (droite)
+    ] },
+  { name: 'Santomé / Barral', short: 'Los Rayos', club: 'Club de barrio',
+    style: { lob: 0.22, chiquita: 0.34, smash: 0.45, vibora: 0.4, err: 0.06, speed: 5.4 },
+    players: [
+      { name: 'Iker Santomé', h: 1.82, home: 1, model: 'santome', skill: 0.8 },
+      { name: 'Nacho Barral', h: 1.87, home: -1, model: 'barral', skill: 0.8 }
+    ] }
+];
 
 // ---------- État ----------
 const S = {
-  mode: 'wall',        // 'wall' (pared) | 'feeder' (lanceur)
+  phase: 'dead',       // serve | live | dead
+  deadT: 0.8, t: 0, events: [],
   auto: false,
-  phase: 'dead',       // incoming | outgoing | dead
-  ourB: 0,             // rebonds au sol côté joueur depuis le dernier contact adverse
-  afterGlass: false, lastGlass: '',
-  streak: 0, best: 0, crossT: 0, deadT: 0.6,
-  ball: { x: 0, y: -1, z: 1, vx: 0, vy: 0, vz: 0, s: 0, out: false, exitKind: '', py: -1, trail: [] },
-  pl: { x: 0, y: -7.5, vx: 0, vy: 0, side: 1, swing: -1, swingHit: false, aim: 0, tgt: null },
-  events: [], t: 0
+  teams: TEAMS.map(t => ({ name: t.name, short: t.short, style: t.style, pts: 0, net: false })),
+  players: [],
+  lastTeam: -1, lastHitter: null, nb: 0, ag: false, lastGlass: '', crossed: false, ballSide: 0, netTouch: false,
+  serving: false, returnPending: false, serve: null, des: null, rally: 0, pointNo: 0, lastPoint: null,
+  ball: { x: 0, y: -8, z: 1, vx: 0, vy: 0, vz: 0, s: 0, out: false, exitKind: '', py: -8, trail: [] },
+  pl: null
 };
+const sg = p => p.team ? -1 : 1;
+const toL = (p, x, y) => { const s = sg(p); return [x * s, y * s]; };   // monde ↔ local (involution)
 
-// Interface utilisateur branchée par main.js (toast, score)
-const UI = { toast: () => {}, hud: () => {}, sound: () => {} };
+function mkPlayer(def, team, idx) {
+  return { id: team * 2 + idx, team, name: def.name, model: def.model, human: !!def.human, skill: def.skill, home: def.home,
+    h: def.h, k: def.h / 1.98, vmax: def.human ? 6.2 : TEAMS[team].style.speed,
+    x: 0, y: -8, vx: 0, vy: 0, side: 1, swing: -1, swingHit: false, shot: 'fh', dur: 0.32, aim: 0, intent: 'drive',
+    tgt: null, tgtAt: 0, gait: 0, lastZone: -1 };
+}
+S.players = TEAMS.flatMap((t, ti) => t.players.map((d, i) => mkPlayer(d, ti, i)));
+S.pl = S.players[0];
+for (const p of S.players) { const [x, y] = toL(p, p.home * 2.4, -8); p.x = x; p.y = y; }
+
+// Interface utilisateur branchée par main.js (toast, score, son)
+const UI = { toast: () => {}, hud: () => {}, sound: () => {}, hint: () => {} };
 
 // ---------- Physique ----------
-function stepBall(b, dt, mode, emit, rand) {
+function stepBall(b, dt, emit, rand) {
   const sp = Math.hypot(b.vx, b.vy, b.vz), vh = Math.hypot(b.vx, b.vy);
   b.vx -= DRAG * sp * b.vx * dt;
   b.vy -= DRAG * sp * b.vy * dt;
-  b.vz -= (G + DRAG * sp * b.vz + b.s * 0.35 * vh) * dt;   // effet Magnus simplifié
+  b.vz -= (G + DRAG * sp * b.vz + b.s * 0.35 * vh) * dt;   // effet Magnus simplifié (s > 0 : lift)
   b.py = b.y;
   b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;
   if (b.out) return;
-
   // Sol
   if (b.z < R && b.vz < 0) {
     b.z = R;
@@ -62,42 +93,34 @@ function stepBall(b, dt, mode, emit, rand) {
       emit('floor');
     }
   }
-
-  // Pared d'entraînement ou filet (y = 0)
-  if (mode === 'wall') {
-    if (b.py <= -R && b.y > -R) {
-      if (b.z < WALL_H) {
-        b.y = -R; b.vy = -b.vy * 0.82; b.vx *= 0.95; b.vz *= 0.9; b.s = -b.s * 0.3;
-        emit('wall');
-      } else b.exitKind = 'over';
-    }
-  } else if ((b.py < 0) !== (b.y < 0) && b.z < netH(b.x)) {
-    const sg = b.py < 0 ? -1 : 1;
-    b.y = sg * (R + 0.01); b.vy = -b.vy * 0.12; b.vx *= 0.4; b.vz *= 0.4; b.s = 0;
+  // Filet (y = 0)
+  if ((b.py < 0) !== (b.y < 0) && b.z < netH(b.x)) {
+    const s = b.py < 0 ? -1 : 1;
+    b.y = s * (R + 0.01); b.vy = -b.vy * 0.12; b.vx *= 0.4; b.vz *= 0.4; b.s = 0;
     emit('net');
+  } else if ((b.py < 0) !== (b.y < 0) && b.z < netH(b.x) + 0.05) {
+    b.vy *= 0.75; b.vz = Math.abs(b.vz) * 0.5 + 0.4; emit('net');      // bande du filet : la balle passe en perdant de la vitesse
   }
-
   // Fonds (vitre + grillage au-dessus)
-  for (const sg of [1, -1]) {
-    if (sg * b.y > CL - R && sg * b.vy > 0) {
-      if (b.z < BACK_GLASS) { b.y = sg * (CL - R); glass(b, 'y'); emit('glass', 'back'); }
-      else if (b.z < BACK_TOP) { b.y = sg * (CL - R); mesh(b, 'y', rand); emit('mesh', 'back'); }
+  for (const s of [1, -1]) {
+    if (s * b.y > CL - R && s * b.vy > 0) {
+      if (b.z < BACK_GLASS) { b.y = s * (CL - R); glass(b, 'y'); emit('glass', 'back'); }
+      else if (b.z < BACK_TOP) { b.y = s * (CL - R); mesh(b, 'y', rand); emit('mesh', 'back'); }
       else b.exitKind = 'over';
     }
   }
   // Côtés
-  for (const sg of [1, -1]) {
-    if (sg * b.x > CW - R && sg * b.vx > 0) {
+  for (const s of [1, -1]) {
+    if (s * b.x > CW - R && s * b.vx > 0) {
       const p = sideProfile(b.y);
       if (p.door && b.z < 2) b.exitKind = 'door';
-      else if (b.z < p.glass) { b.x = sg * (CW - R); glass(b, 'x'); emit('glass', 'side'); }
-      else if (b.z < p.top) { b.x = sg * (CW - R); mesh(b, 'x', rand); emit('mesh', 'side'); }
+      else if (b.z < p.glass) { b.x = s * (CW - R); glass(b, 'x'); emit('glass', 'side'); }
+      else if (b.z < p.top) { b.x = s * (CW - R); mesh(b, 'x', rand); emit('mesh', 'side'); }
       else b.exitKind = 'over';
     }
   }
-  if (Math.abs(b.x) > CW + 0.3 || Math.abs(b.y) > CL + 0.3 || (mode === 'wall' && b.y > 0.3)) {
-    b.out = true; emit('out', b.exitKind || 'over');
-  } else if (sp < 0.4 && b.z <= R + 0.001) { b.out = true; emit('stop'); }
+  if (Math.abs(b.x) > CW + 0.3 || Math.abs(b.y) > CL + 0.3) { b.out = true; emit('out', b.exitKind || 'over'); }
+  else if (sp < 0.4 && b.z <= R + 0.001) { b.out = true; emit('stop'); }
 }
 function glass(b, ax) {   // vitre : rebond franc, perte modérée
   if (ax === 'y') { b.vy = -b.vy * 0.72; b.vx *= 0.92; } else { b.vx = -b.vx * 0.72; b.vy *= 0.92; }
@@ -110,168 +133,412 @@ function mesh(b, ax, rand) {   // grillage : amortit, un peu imprévisible
   b.vz *= 0.55; b.s = 0;
 }
 
-// ---------- Prédiction (déplacement assisté) ----------
-function predict() {
-  const b = Object.assign({}, S.ball, { trail: null });
-  let ourB = S.ourB, ag = S.afterGlass, stop = false;
-  const pl = S.pl, dt = 1 / 120, emit = (k, w) => {
-    if (k === 'floor' && b.y < 0) { ourB++; if (ourB >= 2) stop = true; }
-    else if ((k === 'glass' || k === 'mesh') && b.y < 0) ag = true;
-    else if (k === 'out' || k === 'net' || k === 'stop') stop = true;
-  };
-  let best = null, last = null;
-  for (let t = dt; t < 3 && !stop; t += dt) {
-    stepBall(b, dt, S.mode, emit, () => 0.5);
-    if (stop) break;
-    if (b.y < -0.5 && (b.y > -8.8 || (ag && b.y > -9.3)) && ourB === 1 && b.z > 0.3 && b.z < 1.5 && (b.vz < 0 || ag)) {
-      const side = b.x >= pl.x - 0.2 ? 1 : -1;
-      const sx = clamp(b.x - side * 0.55, -CW + 0.35, CW - 0.35), sy = clamp(b.y - 0.15, -CL + 0.3, -0.8);
-      const need = Math.hypot(sx - pl.x, sy - pl.y);
-      last = { x: sx, y: sy, t, side };
-      if (need <= 6.2 * t + 0.15) { best = last; break; }
-    }
+// ---------- Visée : trouve la vitesse de départ pour atterrir en (tx, ty) ----------
+function fly(b, vx, vy, vz, s) {   // vol libre (traînée + Magnus) jusqu'au sol ; hauteur au passage du filet
+  let x = b.x, y = b.y, z = b.z, hn = null, t = 0; const dt = 1 / 240;
+  for (; t < 4; t += dt) {
+    const sp = Math.hypot(vx, vy, vz), vh = Math.hypot(vx, vy);
+    vx -= DRAG * sp * vx * dt; vy -= DRAG * sp * vy * dt; vz -= (G + DRAG * sp * vz + s * 0.35 * vh) * dt;
+    const py = y; x += vx * dt; y += vy * dt; z += vz * dt;
+    if (hn === null && (py < 0) !== (y < 0)) hn = z - netH(x);
+    if (z < R && vz < 0) break;
   }
-  return best || last;
+  return { x, y, hn, T: Math.max(0.1, t) };
+}
+// o : { apex } (globo) ou { speed } (coup tendu), spin, clear (marge au-dessus du filet), noNet (faute voulue)
+function solve(b, tx, ty, o) {
+  const s = o.spin || 0, dx = tx - b.x, dy = ty - b.y, D = Math.hypot(dx, dy);
+  let vz, T;
+  if (o.apex) { vz = Math.sqrt(2 * G * Math.max(0.3, o.apex - b.z)); T = (vz + Math.sqrt(vz * vz + 2 * G * b.z)) / G; }
+  else { T = D / o.speed; vz = (-b.z + 0.5 * G * T * T) / T; }
+  let vx = dx / T * (1 + DRAG * D * 0.4), vy = dy / T * (1 + DRAG * D * 0.4);
+  for (let rep = 0; rep < 6; rep++) {
+    let f;
+    for (let i = 0; i < 10; i++) {
+      f = fly(b, vx, vy, vz, s); const ex = tx - f.x, ey = ty - f.y;
+      if (Math.hypot(ex, ey) < 0.04) break;
+      vx += ex / f.T; vy += ey / f.T;
+    }
+    if (o.noNet || f.hn === null || f.hn >= (o.clear ?? 0.15)) break;
+    const tn = Math.abs(b.y) / Math.max(1, Math.abs(vy));
+    vz += ((o.clear ?? 0.15) - f.hn + 0.05) / Math.max(0.12, tn);
+  }
+  return [vx, vy, vz];
 }
 
-// ---------- Logique de jeu ----------
-function log(k, w) { S.events.push({ t: +S.t.toFixed(2), k, w: w || '' }); if (S.events.length > 400) S.events.shift(); }
+// ---------- Prédiction de la trajectoire (partagée par les 4 joueurs) ----------
+const PATH = []; PATH.fault = false;
+function inBox(x, y) {   // carré de service visé par le service en cours
+  const sv = S.serve; if (!sv) return false;
+  const recvSide = sv.team ? -1 : 1;   // signe de y du camp receveur
+  return y * recvSide > 0 && Math.abs(y) <= SERV && x * sv.boxSign >= -0.02;
+}
+function simPath() {
+  PATH.length = 0; PATH.fault = false;
+  if (S.phase !== 'live') return;
+  const b = Object.assign({}, S.ball, { trail: null }); let nb = S.nb, ag = S.ag, stop = false;
+  const recv = 1 - S.lastTeam, side = y => y < 0 ? 0 : 1;
+  const emit = (k) => {
+    const sd = side(b.y);
+    if (k === 'floor') {
+      if (sd === recv) { nb++; if (nb === 1 && S.serving && !inBox(b.x, b.y)) { PATH.fault = true; stop = true; } if (nb >= 2) stop = true; }
+      else stop = true;
+    } else if (k === 'glass' || k === 'mesh') {
+      if (sd === recv) { if (nb === 0) { PATH.fault = true; stop = true; } else ag = true; }
+    } else if (k === 'out' || k === 'stop') { if (nb === 0) PATH.fault = true; stop = true; }
+  };
+  const dt = 1 / 120;
+  for (let t = dt; t < 3.2 && !stop; t += dt) {
+    stepBall(b, dt, emit, () => 0.5);
+    if (stop) break;
+    PATH.push({ t, x: b.x, y: b.y, z: b.z, vz: b.vz, vy: b.vy, nb, ag });
+  }
+}
+// meilleur point d'interception pour p (repère local), ou null
+function bestFor(p) {
+  if (PATH.fault || !PATH.length || p.team === S.lastTeam) return null;
+  const [plx, ply] = toL(p, p.x, p.y), nearNet = ply > -5.8, k = p.k;
+  for (const q of PATH) {
+    if ((q.y < 0 ? 0 : 1) !== p.team) continue;
+    const [lx, ly] = toL(p, q.x, q.y);
+    if (ly > -0.5) continue;
+    let type = null;
+    const overZ = q.z > 1.85 * k + 0.1 && q.z < 2.9 * k + 0.15;
+    if (q.nb === 1 && q.z > 0.25 && q.z < (q.ag ? 1.85 : 1.55) && (q.vz < 0 || q.ag) && (ly > -8.9 || (q.ag && ly > -9.4))) type = 'ground';
+    else if (q.nb === 1 && overZ && ly > -8.6 && ly < -2) type = 'over';                 // remate après le rebond
+    else if (q.nb === 0 && !S.returnPending) {
+      if (overZ && ly > -7.8) type = 'over';
+      else if (nearNet && q.z > 0.4 && q.z < 1.6 && ly > -6.5 && ly < -1.1) type = 'volley';
+    }
+    if (!type) continue;
+    let side, sx;
+    if (type === 'over') { side = 1; sx = lx - 0.25 * k; }
+    else { side = lx >= plx - 0.2 ? 1 : -1; sx = lx - side * (type === 'volley' ? 0.5 : 0.55) * k; }
+    sx = clamp(sx, -CW + 0.35, CW - 0.35);
+    const sy = clamp(ly - 0.15, -CL + 0.3, type === 'ground' ? -0.8 : -1.3);
+    const need = Math.hypot(sx - plx, sy - ply);
+    if (need <= p.vmax * q.t + 0.15) return { x: sx, y: sy, t: q.t, side, type, bz: q.z };
+  }
+  return null;
+}
+// qui prend la balle dans l'équipe qui reçoit
+function designate() {
+  const T = S.phase === 'live' ? 1 - S.lastTeam : -1;
+  for (const p of S.players) if (p.team !== T) p.tgt = null;
+  if (T < 0) { S.des = null; return; }
+  let best = null;
+  for (const p of S.players) {
+    if (p.team !== T) continue;
+    const c = (S.returnPending && p !== S.serve.receiver) ? null : bestFor(p);
+    p.tgt = c; p.tgtAt = S.t;
+    if (!c) continue;
+    const bonus = p === S.des ? 0.15 : 0;      // hystérésis : on ne change pas de preneur pour rien
+    if (!best || c.t - bonus < best.c.t - (best.p === S.des ? 0.15 : 0)) best = { p, c };
+  }
+  if (S.des && S.des.swing >= 0 && !S.des.swingHit && S.des.tgt) return;   // déjà en train de frapper
+  S.des = best ? best.p : null;
+}
+
+// ---------- Placement ----------
+function servePlacement(p) {   // repère local
+  const sv = S.serve, s = sv.side;  // s = +1 : côté droit (égalité), -1 : côté gauche (avantage)
+  if (p === sv.server) return [s * 2.2, -8.1];
+  if (p.team === sv.team) return [-s * 2.4, -2.9];
+  if (p === sv.receiver) return [s * 2.5, -8.6];
+  return [-s * 2.4, -7.0];
+}
+function formation(p) {
+  if (S.phase !== 'live' && S.serve) return servePlacement(p);
+  const tm = S.teams[p.team], [blx] = toL(p, S.ball.x, S.ball.y);
+  const y = tm.net ? -2.9 : -8.1;
+  let x = p.home * 2.4 + clamp(blx, -4, 4) * 0.3;
+  if (S.des && S.des.team === p.team && S.des !== p) x = p.home * 1.5 + clamp(blx, -4, 4) * 0.2;   // le partenaire frappe : on couvre le centre
+  return [x, y];
+}
+function movePlayer(p, dt) {
+  let tl, fast = false;
+  if (p === S.des && p.tgt) { tl = [p.tgt.x, p.tgt.y]; fast = true; p.side = p.tgt.side; }
+  else tl = formation(p);
+  const [tx, ty] = toL(p, tl[0], tl[1]);
+  const dx = tx - p.x, dy = ty - p.y, d = Math.hypot(dx, dy), vmax = fast ? p.vmax : Math.min(p.vmax, 4.2);
+  const want = d > 0.02 ? Math.min(vmax, d * 6) : 0;
+  const ax = (d > 0 ? dx / d * want : 0) - p.vx, ay = (d > 0 ? dy / d * want : 0) - p.vy;
+  const acc = Math.min(1, dt * 14);
+  p.vx += ax * acc; p.vy += ay * acc;
+  p.x = clamp(p.x + p.vx * dt, -CW + 0.3, CW - 0.3);
+  p.y = p.team ? clamp(p.y + p.vy * dt, 0.5, CL - 0.3) : clamp(p.y + p.vy * dt, -CL + 0.3, -0.5);
+  const sp = Math.hypot(p.vx, p.vy);
+  p.gait += dt * (8 + sp * 1.6);
+  if (!(p === S.des && p.tgt) && sp < 0.5) {   // au repos : coup droit ou revers selon la balle
+    const [blx] = toL(p, S.ball.x, S.ball.y), [plx] = toL(p, p.x, p.y);
+    if (Math.abs(blx - plx) > 0.6) p.side = blx > plx ? 1 : -1;
+  }
+}
+
+// ---------- Règles ----------
+function log(k, w) { S.events.push({ t: +S.t.toFixed(2), k, w: w || '' }); if (S.events.length > 600) S.events.shift(); }
+const WALLNAME = (k, w) => k === 'mesh' ? 'Grillage' : (w === 'back' ? 'Vitre du fond' : 'Vitre latérale');
 
 function onEvent(k, w) {
   const b = S.ball; log(k, w); UI.sound(k, w);
+  if (S.phase === 'serve') { if (k === 'floor' && S.serve.stage === 'toss' && !S.serve.tb) S.serve.tb = S.t; return; }
+  if (S.phase !== 'live') return;
+  const sd = b.y < 0 ? 0 : 1, lt = S.lastTeam, recv = 1 - lt;
   if (k === 'floor') {
-    if (b.y < 0) {
-      if (S.phase === 'incoming') { S.ourB++; if (S.ourB >= 2) miss('Doble bote'); }
-      else if (S.phase === 'outgoing') miss('Dans le sol');
-    } else if (S.phase === 'outgoing') { score(); }
-  } else if (k === 'wall') {
-    if (S.phase === 'outgoing') score();
-    S.phase = 'incoming'; S.ourB = 0; S.afterGlass = false;
-  } else if (k === 'glass' || k === 'mesh') {
-    const name = k === 'mesh' ? 'Grillage' : (w === 'back' ? 'Vitre du fond' : 'Vitre latérale');
-    if (b.y < 0 && S.phase === 'incoming') {
-      if (S.ourB === 0) { UI.toast('Directo a la pared'); end(); return; }
-      S.afterGlass = true; S.lastGlass = k + ':' + w;
+    if (sd === lt) {                       // la balle retombe chez celui qui l'a frappée
+      if (S.nb === 0) return S.serving ? serveFault(S.netTouch ? 'Filet' : 'Falta') : point(recv, S.netTouch ? 'Filet' : 'Faute');
+      return;
     }
-    UI.toast(name);
-  } else if (k === 'net') { if (S.scored && S.phase === 'outgoing') end(); else miss('Filet'); }
+    S.nb++;
+    if (S.serving && S.nb === 1) {
+      if (!inBox(b.x, b.y)) return serveFault('Falta');
+      if (S.netTouch) return replayServe();
+    }
+    if (S.nb >= 2) return point(lt, 'Doble bote');
+  } else if (k === 'glass' || k === 'mesh') {
+    if (sd === recv) {
+      if (S.nb === 0) return S.serving ? serveFault('Falta') : point(recv, 'Directo a la pared');
+      if (S.serving && k === 'mesh') return serveFault('Malla');
+      S.ag = true; S.lastGlass = k + ':' + w;
+    }
+  } else if (k === 'net') { S.netTouch = true; }
   else if (k === 'out') {
-    if (b.y > 0 && S.mode === 'feeder' && S.phase !== 'incoming') {
-      UI.toast(w === 'door' ? '¡Por cuatro!' : '¡Por tres!'); end();
-    } else if (S.phase === 'outgoing') miss('Dehors');
-    else { UI.toast(w === 'door' ? 'Sortie par la porte' : 'Sortie'); end(); }
-  } else if (k === 'stop') end();
-}
-function score() { if (S.scored) return; S.scored = true; S.streak++; if (S.streak > S.best) S.best = S.streak; UI.hud(); S.crossT = 0; }
-function miss(msg) { log('miss', msg); UI.toast(msg); S.streak = 0; UI.hud(); end(); }
-function end() { if (S.phase !== 'dead') { S.phase = 'dead'; S.deadT = 1.1; } }
-
-function aimTo(b, tx, ty, tz, speed, netMin) {
-  for (let i = 0; i < 12; i++) {
-    const dx = tx - b.x, dy = ty - b.y, d = Math.hypot(dx, dy);
-    const t = d / speed * (1 + DRAG * speed * 0.35);
-    b.vx = dx / t; b.vy = dy / t; b.vz = (tz - b.z + 0.5 * G * t * t) / t;
-    if (netMin == null || (b.y < 0) === (ty < 0)) return;
-    const tn = t * (-b.y) / dy, zn = b.z + b.vz * tn - 0.5 * G * tn * tn;
-    if (zn >= netMin) return;
-    speed *= 0.92;
+    if (sd === recv && S.nb >= 1) return point(lt, w === 'door' ? '¡Por cuatro!' : '¡Por tres!');
+    return S.serving ? serveFault('Falta') : point(recv, 'Fuera');
+  } else if (k === 'stop') {
+    if (sd === recv && S.nb >= 1) return point(lt, 'Doble bote');
+    return point(recv, 'Faute');
   }
 }
+function point(team, why) {
+  if (S.phase !== 'live') return;
+  S.teams[team].pts++; S.lastPoint = { team, why, rally: S.rally };
+  log('point', team + ' ' + why);
+  UI.toast(team === 0 ? why + ' · ¡Punto!' : why + ' · punto rival');
+  S.phase = 'dead'; S.deadT = 1.7; S.pointNo++; S.serving = false; S.des = null;
+  for (const p of S.players) p.tgt = null;
+  UI.hud();
+}
+function serveFault(why) {
+  if (S.phase !== 'live') return;
+  if (S.serve.n === 1) {
+    log('fault', why); UI.toast(why + ' · segundo saque');
+    S.serve.n = 2; S.phase = 'dead'; S.deadT = 1.1; S.serving = false; S.serve.again = true;
+  } else { S.serve.again = false; point(1 - S.serve.team, 'Doble falta'); }
+}
+function replayServe() { log('let'); UI.toast('Let'); S.phase = 'dead'; S.deadT = 1.0; S.serving = false; S.serve.again = true; }
 
-function launch() {
+function setupServe() {
+  const again = S.serve && S.serve.again;
+  if (!again) {
+    const n = S.pointNo, team = Math.floor(n / 4) % 2, idx = Math.floor(n / 8) % 2, side = n % 2 ? -1 : 1;
+    const server = S.players.find(p => p.team === team && p.id % 2 === idx);
+    const receiver = S.players.find(p => p.team !== team && p.home === side);
+    S.serve = { team, server, receiver, side, n: 1 };
+  }
+  const sv = S.serve; sv.again = false; sv.stage = 'wait'; sv.t0 = S.t; sv.tb = 0;
+  const [sx] = toL(sv.server, sv.side * 2.2, 0);
+  sv.boxSign = -Math.sign(sx);
+  S.phase = 'serve'; S.lastTeam = -1; S.nb = 0; S.des = null; S.rally = 0;
+  S.teams[sv.team].net = true; S.teams[1 - sv.team].net = false;
+  UI.hint(sv.server.human && !S.auto ? 'Touchez pour servir · le doigt vise le carré' : '');
+  UI.hud();
+}
+function holdBall() {   // balle dans la main libre du serveur
+  const p = S.serve.server, sk = skeleton(p), b = S.ball;
+  Object.assign(b, { x: sk.wrL[0], y: sk.wrL[1] + sg(p) * 0.04, z: sk.wrL[2] - 0.03, vx: 0, vy: 0, vz: 0, s: 0, out: false, exitKind: '' });
+  b.py = b.y; b.trail.length = 0;
+}
+function toss() { const sv = S.serve; sv.stage = 'toss'; sv.tb = 0; S.ball.vz = 0.6; }
+function doServe() {
+  const sv = S.serve, p = sv.server, b = S.ball, s = sv.side;
+  let tx, ty;
+  if (p.human && !S.auto) {
+    tx = -s * clamp(-s * p.aim, 0.5, 3.9); ty = rr(4.6, 6.1);
+  } else {
+    tx = -s * rr(0.7, 3.8); ty = rr(4.2, 6.4);
+    if (rnd() < (sv.n === 1 ? 0.08 : 0.025)) { if (rnd() < 0.5) ty = rr(7.2, 7.8); else tx = s * rr(0.3, 0.8); }
+  }
+  const [wx, wy] = toL(p, tx, ty);
+  [b.vx, b.vy, b.vz] = solve(b, wx, wy, { speed: rr(14, 17), spin: 0.25, clear: 0.2 });
+  b.s = 0.25; b.out = false; b.exitKind = '';
+  S.phase = 'live'; S.serving = true; S.returnPending = true; S.lastTeam = p.team; S.lastHitter = p;
+  S.nb = 0; S.ag = false; S.crossed = false; S.netTouch = false; S.ballSide = b.y < 0 ? 0 : 1; S.rally = 1;
+  sv.stage = 'done';
+  log('serve', p.name); UI.sound('hit'); UI.hint('');
+  predT = 0;
+}
+
+// ---------- Choix du coup ----------
+const SHOTNAME = { lob: 'Globo', bandeja: 'Bandeja', vibora: 'Víbora', smash: 'Smash', bajada: 'Bajada de pared', chiquita: 'Chiquita' };
+function decideShot(p, q) {
+  const b = S.ball, [, ly] = toL(p, p.x, p.y), st = S.teams[p.team].style, oppNet = S.teams[1 - p.team].net;
+  const over = p.shot === 'over', bajada = S.ag && S.lastGlass === 'glass:back' && b.z > 1.0;
+  const human = p.human && !S.auto;
+  let type;
+  if (human) {
+    if (over) type = q > 0.8 && ly > -6.5 ? 'smash' : q > 0.5 ? 'vibora' : 'bandeja';
+    else if (p.intent === 'globo') type = 'lob';
+    else type = S.nb === 0 ? 'volley' : bajada ? 'bajada' : 'drive';
+  } else {
+    const r = rnd();
+    if (over) type = ly > -5.5 && r < st.smash ? 'smash' : r < st.smash + st.vibora ? 'vibora' : 'bandeja';
+    else if (S.nb === 0) type = oppNet ? (r < 0.16 ? 'lobv' : r < 0.6 ? 'block' : 'volley') : 'volley';
+    else if (bajada && r < 0.6) type = 'bajada';
+    else if (oppNet) type = r < st.lob ? 'lob' : r < st.lob + st.chiquita ? 'chiquita' : 'drive';
+    else type = r < 0.12 ? 'lob' : r < 0.26 ? 'chiquita' : 'drive';
+  }
+  // cible latérale (repère local, camp adverse y > 0)
+  let tx;
+  if (human) tx = p.aim;
+  else {
+    const opp = S.players.filter(o => o.team !== p.team).map(o => toL(p, o.x, o.y)[0]);
+    tx = rnd() < 0.35 ? (opp[0] + opp[1]) / 2 : (rnd() < 0.5 ? -1 : 1) * rr(2, 4);   // le pasillo ou un côté
+  }
+  let ty, o;
+  switch (type) {
+    case 'drive': ty = rr(6.2, 8.8); o = { speed: 16 + 6 * q, spin: 0.3, clear: 0.25 + (1 - q) * 0.3 }; break;
+    case 'volley': ty = oppNet ? rr(4.5, 7) : rr(6.5, 8.8); o = { speed: 14 + 6 * q, spin: 0.1, clear: 0.2 }; break;
+    case 'block': type = 'volley'; ty = rr(2.8, 4.8); o = { speed: 11 + 3 * q, spin: -0.15, clear: 0.12 }; break;   // volée basse dans les pieds
+    case 'lobv': type = 'lob'; ty = rr(7.8, 9.0); o = { apex: rr(4.8, 5.8), spin: 0.1 }; break;                   // globo de volée
+    case 'lob': ty = rr(7.9, 9.2); o = { apex: rr(5.6, 7.0), spin: 0.15 }; break;
+    case 'chiquita': ty = rr(2.4, 4.4); o = { speed: 9 + 2 * q, spin: -0.2, clear: 0.12 }; break;
+    case 'bandeja': ty = rr(7.2, 9.2); o = { speed: 14 + 3 * q, spin: -0.3, clear: 0.4 }; break;
+    case 'vibora': tx = (tx >= 0 ? 1 : -1) * rr(3, 4.3); ty = rr(7.4, 9.2); o = { speed: 18 + 3 * q, spin: -0.4, clear: 0.3 }; break;
+    case 'smash': ty = rr(4.2, 6.2); o = { speed: 25 + 5 * q, spin: 0, clear: 0.2 }; break;
+    case 'bajada': ty = rr(6, 8.6); o = { speed: 20 + 4 * q, spin: 0.1, clear: 0.2 }; break;
+  }
+  // dispersion : timing + niveau du joueur
+  const sig = (1 - q) * 1.3 + (1 - p.skill) * 1.0;
+  tx = clamp(tx + gauss() * sig, -4.6, 4.6); ty += gauss() * sig * 0.6;
+  const vin = Math.hypot(b.vx, b.vy, b.vz), press = (1 + Math.max(0, (vin - 10) / 10)) * (b.z < 0.55 ? 1.6 : 1);
+  const errP = human ? (q < 0.25 ? 0.35 : 0) : st.err * (1.6 - q) * press * (type === 'smash' || type === 'vibora' ? 1.5 : 1);
+  if (rnd() < errP) {   // faute directe : filet, trop long ou trop large
+    const r = rnd();
+    if (r < 0.4) { ty = rr(0.6, 1.8); o.noNet = true; o.speed = o.speed || 14; delete o.apex; }
+    else if (r < 0.75) ty = rr(10.3, 11.5);
+    else tx = (tx >= 0 ? 1 : -1) * rr(5.3, 6);
+  }
+  return { type, tx, ty, o };
+}
+
+function doHit(p, q) {
   const b = S.ball;
-  Object.assign(b, { out: false, exitKind: '', s: 0, trail: [] });
-  if (S.mode === 'wall') {
-    b.x = rr(-2.5, 2.5); b.y = -0.05; b.z = rr(1, 1.8);
-    aimTo(b, rr(-3.5, 3.5), rr(-8.9, -5), 0, rr(9, 12.5));
-  } else {
-    b.x = rr(-1.5, 1.5); b.y = 9.2; b.z = 1.1;
-    aimTo(b, rr(-3.8, 3.8), rr(-9, -4.5), 0, rr(10, 14), 1.2);
-    b.s = rnd() < 0.3 ? -0.5 : 0.2;
-  }
-  b.py = b.y;
-  S.phase = 'incoming'; S.ourB = 0; S.afterGlass = false; S.lastGlass = ''; S.crossT = 0;
-  S.pl.tgt = null;
+  const sh = decideShot(p, q);
+  const [wx, wy] = toL(p, sh.tx, sh.ty);
+  [b.vx, b.vy, b.vz] = solve(b, wx, wy, sh.o);
+  b.s = sh.o.spin || 0; b.out = false; b.exitKind = '';
+  if (p.human && !S.auto && SHOTNAME[sh.type]) UI.toast(SHOTNAME[sh.type]);
+  // après le coup : montée au filet ou repli
+  const tm = S.teams[p.team], [, ly] = toL(p, p.x, p.y);
+  if (sh.type === 'lob') { tm.net = true; S.teams[1 - p.team].net = false; }
+  else if (['volley', 'smash', 'bandeja', 'vibora'].includes(sh.type) || ly > -6) tm.net = true;
+  else if (ly < -7.2 && S.teams[1 - p.team].net) tm.net = sh.type === 'chiquita' && rnd() < 0.6;
+  S.lastTeam = p.team; S.lastHitter = p; S.nb = 0; S.ag = false; S.crossed = false; S.netTouch = false;
+  S.serving = false; S.returnPending = false; S.rally++;
+  p.swingHit = true; p.lastShot = sh.type;
+  log('hit', p.name + ':' + sh.type + ':' + q.toFixed(2)); UI.sound('hit', sh.type);
+  predT = 0;
 }
 
-function hit(q) {
-  const b = S.ball, pl = S.pl;
-  const bajada = S.afterGlass && S.lastGlass === 'glass:back' && b.z > 1.0;
-  if (S.afterGlass) UI.toast(bajada ? 'Bajada de pared' : 'Salida de pared');
-  const err = (1 - q) * 1.6;
-  if (S.mode === 'wall') {
-    aimTo(b, clamp(pl.aim + rr(-err, err), -4.3, 4.3), 0, rr(1.0, 2.3), 13 + 7 * q);
-  } else {
-    aimTo(b, clamp(pl.aim * 0.9 + rr(-err, err), -4.2, 4.2), rr(6.5, 9.3), 0, 13 + 6 * q, 1.15);
-  }
-  b.s = 0.3; b.out = false; b.exitKind = '';
-  S.phase = 'outgoing'; S.ourB = 0; S.afterGlass = false; S.crossT = 0; S.scored = false;
-  pl.swingHit = true;
-  log('hit', q.toFixed(2)); UI.sound('hit');
+// point de contact (monde) et distance de la balle à ce point (ou -1)
+function contactPt(p) {
+  const k = p.k, off = p.shot === 'over' ? [0.25 * k, 0.1] : [(p.side > 0 ? 0.55 : -0.55) * k, 0.15];
+  const [ox, oy] = toL(p, off[0], off[1]);
+  return [p.x + ox, p.y + oy];
 }
-
-// zone de frappe : distance balle / point d'impact (ou -1)
-function zoneDist() {
-  const b = S.ball, pl = S.pl;
-  if (S.phase !== 'incoming' || S.ourB < 1 || b.y >= -0.2) return -1;
-  if (!(b.vy < 0 || S.afterGlass)) return -1;
-  if (!S.afterGlass && b.y < -8.8) return -1;   // on laisse venir la vitre
-  if (b.z < 0.15 || b.z > 2.3) return -1;
-  const hx = pl.x + pl.side * 0.55, hy = pl.y + 0.15;
-  const d = Math.hypot(b.x - hx, b.y - hy);
+function zoneDist(p) {
+  const b = S.ball;
+  if (S.phase !== 'live' || p !== S.des || p.team === S.lastTeam) return -1;
+  if ((b.y < 0 ? 0 : 1) !== p.team) return -1;
+  if (!(S.nb === 1 || (S.nb === 0 && !S.returnPending))) return -1;
+  const [, lvy] = toL(p, b.vx, b.vy), [, bly] = toL(p, b.x, b.y);
+  if (!(lvy < 0.5 || S.ag)) return -1;
+  if (S.nb === 1 && !S.ag && bly < -8.9) return -1;      // on laisse venir la vitre
+  const over = p.shot === 'over';
+  if (over ? (b.z < 1.55 || b.z > 3.1) : (b.z < 0.12 || b.z > 1.95)) return -1;
+  const [cx, cy] = contactPt(p), d = Math.hypot(b.x - cx, b.y - cy);
   return d < 0.9 ? d : -1;
 }
-
-// ---------- Commandes ----------
-function tap(nx) {            // nx : position horizontale du doigt, 0 (gauche) → 1 (droite)
-  if (S.auto) return;
-  const pl = S.pl;
-  pl.aim = clamp((nx - 0.5) * 9, -4, 4);
-  if (pl.swing < 0) { pl.swing = 0; pl.swingHit = false; }
+function startSwing(p, shot) {
+  p.shot = shot; p.dur = shot === 'over' ? 0.4 : 0.32; p.swing = 0; p.swingHit = false;
 }
-function setMode(m) { S.mode = m; S.streak = 0; S.best = 0; UI.hud(); S.phase = 'dead'; S.deadT = 0.4; }
-function relaunch() { S.streak = 0; UI.hud(); S.phase = 'dead'; S.deadT = 0.2; }
+const CONTACT = { fh: 0.5, bh: 0.5, over: 0.6, srv: 0.55 };
+
+// ---------- Commandes (joueur humain) ----------
+function press(nx) {            // doigt posé ; nx : position horizontale, 0 (gauche) → 1 (droite)
+  const p = S.pl; if (S.auto) return;
+  p.aim = clamp((nx - 0.5) * 9, -4, 4); p.intent = 'drive';
+  if (S.phase === 'serve' && S.serve.server === p) { if (S.serve.stage === 'hold') toss(); return; }
+  if (p.swing < 0) startSwing(p, p === S.des && p.tgt && p.tgt.type === 'over' ? 'over' : (p.side > 0 ? 'fh' : 'bh'));
+}
+function gesture(kind, dxN) {   // glissé : 'globo' (vers le haut) ou 'dir' ; dxN : déplacement horizontal / largeur d'écran
+  const p = S.pl; if (S.auto) return;
+  if (kind === 'globo') p.intent = 'globo';
+  if (kind === 'dir' || Math.abs(dxN) > 0.04) p.aim = clamp(dxN * 14, -4.2, 4.2);   // la direction du glissé remplace celle du doigt
+}
+function relaunch() { for (const t of S.teams) t.pts = 0; S.pointNo = 0; S.serve = null; S.phase = 'dead'; S.deadT = 0.3; UI.hud(); }
 
 // ---------- Mise à jour ----------
-let predT = 0, lastZone = -1;
+let predT = 0;
 function update(dt) {
   S.t += dt;
-  const b = S.ball, pl = S.pl;
+  const b = S.ball;
 
-  if (S.phase === 'dead') { if ((S.deadT -= dt) <= 0) launch(); }
-
-  // balle (sous-pas)
-  const n = 4, h = dt / n;
-  for (let i = 0; i < n; i++) stepBall(b, h, S.mode, onEvent, rnd);
-  b.trail.push([b.x, b.y, b.z]); if (b.trail.length > 10) b.trail.shift();
-  if (S.mode === 'feeder' && S.phase === 'outgoing' && b.y > 0) { if ((S.crossT += dt) > (S.scored ? 1.6 : 2.6)) end(); }
-  if (S.phase !== 'dead' && (Math.abs(b.x) > CW + 4 || Math.abs(b.y) > CL + 4 || b.z < -1)) end();
-
-  // déplacement assisté
-  if ((predT -= dt) <= 0) { predT = 0.08; pl.tgt = S.phase === 'incoming' ? predict() : null; pl.tgtAt = S.t; }
-  let tx = 0, ty = -7.2;
-  if (pl.tgt) { tx = pl.tgt.x; ty = pl.tgt.y; pl.side = pl.tgt.side; }
-  const dx = tx - pl.x, dy = ty - pl.y, d = Math.hypot(dx, dy), vmax = pl.tgt ? 6.2 : 3;
-  const want = d > 0.02 ? Math.min(vmax, d * 6) : 0;
-  const ax = (d > 0 ? dx / d * want : 0) - pl.vx, ay = (d > 0 ? dy / d * want : 0) - pl.vy;
-  const acc = Math.min(1, dt * 14);
-  pl.vx += ax * acc; pl.vy += ay * acc;
-  pl.x = clamp(pl.x + pl.vx * dt, -CW + 0.3, CW - 0.3); pl.y = clamp(pl.y + pl.vy * dt, -CL + 0.3, -0.6);
-  // phase de foulée (avance avec la vitesse, pour les jambes)
-  const sp = Math.hypot(pl.vx, pl.vy);
-  pl.gait = (pl.gait || 0) + dt * (8 + sp * 1.6);
-
-  // frappe
-  const zd = zoneDist();
-  if (S.auto && zd >= 0 && pl.swing < 0 && (zd < 0.3 || (lastZone >= 0 && zd > lastZone))) {
-    pl.aim = rr(-2.2, 2.2); pl.swing = 0; pl.swingHit = false;
+  if (S.phase === 'dead' && (S.deadT -= dt) <= 0) setupServe();
+  if (S.phase === 'serve') {
+    const sv = S.serve;
+    if (sv.stage === 'wait') {
+      const ok = S.players.every(p => { const [x, y] = toL(p, ...servePlacement(p)); return Math.hypot(x - p.x, y - p.y) < 0.25; });
+      if (ok || S.t - sv.t0 > 2.2) {
+        for (const p of S.players) { const [x, y] = toL(p, ...servePlacement(p)); p.x = x; p.y = y; p.vx = p.vy = 0; }
+        sv.stage = 'hold'; sv.t0 = S.t;
+      }
+    } else if (sv.stage === 'hold' && (!sv.server.human || S.auto) && S.t - sv.t0 > 0.8) toss();
+    if (sv.stage === 'toss' && sv.tb) {
+      if (sv.server.swing < 0 && !sv.swung && S.t - sv.tb >= 0.15) { startSwing(sv.server, 'srv'); sv.swung = true; }
+      if (S.t - sv.tb >= 0.31) { sv.swung = false; doServe(); }
+    }
   }
-  if (pl.swing >= 0) {
-    pl.swing += dt;
-    if (!pl.swingHit && zd >= 0 && pl.swing > 0.04) hit(S.auto ? rr(0.6, 1) : 1 - zd / 0.9);
-    if (pl.swing > 0.32) pl.swing = -1;
+  if (S.phase === 'serve' && S.serve.stage !== 'toss') holdBall();
+  else {
+    const n = 4, h = dt / n;
+    for (let i = 0; i < n; i++) {
+      stepBall(b, h, onEvent, rnd);
+      const side = b.y < 0 ? 0 : 1;
+      if (side !== S.ballSide) {
+        S.ballSide = side;
+        if (S.phase === 'live') { if (side !== S.lastTeam) S.crossed = true; else if (S.nb >= 1) point(S.lastTeam, '¡Vuelve a su campo!'); }
+      }
+    }
+    b.trail.push([b.x, b.y, b.z]); if (b.trail.length > 10) b.trail.shift();
+    if (S.phase === 'live' && (Math.abs(b.x) > CW + 4 || Math.abs(b.y) > CL + 4 || b.z < -1)) onEvent('out', 'over');
   }
-  lastZone = zd;
+
+  if ((predT -= dt) <= 0) { predT = 0.08; simPath(); designate(); }
+  for (const p of S.players) movePlayer(p, dt);
+
+  // frappes
+  for (const p of S.players) {
+    const zd = zoneDist(p), ai = !p.human || S.auto;
+    if (ai && p === S.des && p.tgt && p.swing < 0 && S.phase === 'live') {
+      const shot = p.tgt.type === 'over' ? 'over' : (p.side > 0 ? 'fh' : 'bh');
+      const rem = p.tgt.t - (S.t - p.tgtAt), dur = shot === 'over' ? 0.4 : 0.32;
+      if (rem <= CONTACT[shot] * dur + 0.02 || (zd >= 0 && (zd < 0.3 || (p.lastZone >= 0 && zd > p.lastZone)))) startSwing(p, shot);
+    }
+    if (p.swing >= 0) {
+      p.swing += dt;
+      // contact au plus près de la balle pendant le geste ; pour le joueur, la qualité dépend du timing de l'appui
+      if (!p.swingHit && p.shot !== 'srv' && zd >= 0 && p.swing > 0.03 && (zd < 0.3 || (p.lastZone >= 0 && zd > p.lastZone) || p.swing > p.dur * 0.9)) {
+        const q = ai ? clamp(rr(0.55, 1) * (0.7 + 0.3 * p.skill) + 0.1, 0, 1)
+          : clamp(1 - Math.abs(p.swing - CONTACT[p.shot] * p.dur) / 0.2, 0, 1) * clamp(1.15 - zd / 0.9, 0, 1);
+        p.swing = Math.max(p.swing, CONTACT[p.shot] * p.dur);
+        doHit(p, q);
+      }
+      if (p.swing > p.dur) p.swing = -1;
+    }
+    p.lastZone = zd;
+  }
 }
 
 // ---------- Caméra (partagée par les rendus) ----------
@@ -285,7 +552,7 @@ function camUpdate(dt) {   // dt < 0 : placement immédiat
   if (CAM.mode === 'classic') { const c = CAMS.classic; Object.assign(CAM, c.cam); CAM.tx = c.tgt.x; CAM.ty = c.tgt.y; CAM.tz = c.tgt.z; return; }
   const c = CAMS.shoulder, pl = S.pl;
   const k = dt < 0 ? 1 : Math.min(1, dt * 4);
-  const tx = clamp(pl.x * 0.8 + c.side, -CW + 0.5, CW - 0.5), ty = Math.max(-CL - 3.6, pl.y - c.back);
+  const tx = clamp(pl.x * 0.5 + c.side * 0.85, -CW + 0.5, CW - 0.5), ty = Math.max(-CL - 3.6, pl.y - c.back);
   CAM.x += (tx - CAM.x) * k; CAM.y += (ty - CAM.y) * k; CAM.z = c.up;
   CAM.tx = CAM.x; CAM.ty = CAM.y + c.back + c.ahead; CAM.tz = c.look;
 }
@@ -310,35 +577,54 @@ function ik2(a, c, l1, l2, pole) {   // IK deux segments : renvoie l'articulatio
   return [add3(add3(a, mul3(dn, x)), mul3(p, h)), c];
 }
 
-// Poses clés du coup droit (repère local : x droite, y vers le filet, z haut ; pieds au sol)
-const KF = [
+// Poses clés (repère local : x droite, y vers le filet, z haut ; pour un joueur de 1,98 m)
+// wr : poignet droit, ax : axe du manche, fh : main libre
+const KF = [   // coup droit
   { t: 0.00, yaw: -1.00, wr: [0.50, -0.42, 1.30], ax: [0.15, -0.35, 0.92], fh: [-0.30, 0.42, 1.38] },
   { t: 0.42, yaw: -0.35, wr: [0.66, -0.02, 1.05], ax: [0.92, 0.25, 0.30], fh: [-0.35, 0.30, 1.25] },
   { t: 0.58, yaw: 0.10, wr: [0.52, 0.42, 1.04], ax: [0.85, 0.45, 0.2], fh: [-0.38, 0.10, 1.12] },
   { t: 1.00, yaw: 0.95, wr: [-0.22, 0.30, 1.58], ax: [-0.55, -0.35, 0.75], fh: [-0.32, -0.12, 1.05] }
 ];
+const OKF = [  // smash / bandeja / víbora : pala derrière la tête, main libre vers la balle
+  { t: 0.00, yaw: -1.05, wr: [0.32, -0.22, 1.98], ax: [-0.15, -0.55, -0.82], fh: [-0.22, 0.38, 2.05] },
+  { t: 0.45, yaw: -0.45, wr: [0.40, -0.08, 2.12], ax: [0.12, -0.25, 0.96], fh: [-0.30, 0.25, 1.75] },
+  { t: 0.60, yaw: 0.10, wr: [0.30, 0.30, 2.20], ax: [0.02, 0.55, 0.83], fh: [-0.32, 0.05, 1.40] },
+  { t: 1.00, yaw: 0.85, wr: [-0.22, 0.38, 1.12], ax: [-0.30, 0.45, -0.84], fh: [-0.30, -0.10, 1.10] }
+];
+const SKF = [  // service à la cuillère
+  { t: 0.00, yaw: -0.75, wr: [0.48, -0.40, 0.98], ax: [0.25, -0.70, 0.66], fh: [-0.05, 0.45, 0.95] },
+  { t: 0.45, yaw: -0.25, wr: [0.55, 0.00, 0.74], ax: [0.80, 0.15, -0.58], fh: [-0.25, 0.35, 1.05] },
+  { t: 0.58, yaw: 0.05, wr: [0.45, 0.35, 0.76], ax: [0.70, 0.55, -0.45], fh: [-0.32, 0.20, 1.05] },
+  { t: 1.00, yaw: 0.60, wr: [0.05, 0.45, 1.38], ax: [-0.30, 0.50, 0.80], fh: [-0.32, -0.05, 1.05] }
+];
 const READY = { yaw: 0.05, wr: [0.30, 0.42, 1.10], ax: [0.30, 0.45, 0.84], fh: [0.08, 0.46, 1.16] };
+const HOLD = { yaw: -0.4, wr: [0.42, -0.10, 1.00], ax: [0.35, -0.30, 0.88], fh: [0.12, 0.48, 1.0] };   // serveur, balle en main
 const FH_BACK = [[0.12, 0.30, 1.28], [-0.05, 0.20, 1.22], [-0.42, -0.10, 1.12], [-0.45, -0.32, 1.05]];   // main libre au revers
-function swingPose(t) {
-  let i = 0; while (i < KF.length - 2 && t > KF[i + 1].t) i++;
-  const a = KF[i], b = KF[i + 1], u = smooth(Math.min(1, Math.max(0, (t - a.t) / (b.t - a.t))));
+function keyPose(K, t) {
+  let i = 0; while (i < K.length - 2 && t > K[i + 1].t) i++;
+  const a = K[i], b = K[i + 1], u = smooth(Math.min(1, Math.max(0, (t - a.t) / (b.t - a.t))));
   return { yaw: a.yaw + (b.yaw - a.yaw) * u, wr: lerp3(a.wr, b.wr, u), ax: nrm3(lerp3(a.ax, b.ax, u)), fh: lerp3(a.fh, b.fh, u) };
 }
+const swingPose = t => keyPose(KF, t);
 function mixPose(p, q, u) {
   return { yaw: p.yaw + (q.yaw - p.yaw) * u, wr: lerp3(p.wr, q.wr, u), ax: nrm3(lerp3(p.ax, q.ax, u)), fh: lerp3(p.fh, q.fh, u) };
 }
 const mirror = v => [-v[0], v[1], v[2]];
 
 function playerPose(pl) {
-  const sw = pl.swing >= 0 ? Math.min(1, pl.swing / 0.32) : -1;
+  const sw = pl.swing >= 0 ? Math.min(1, pl.swing / pl.dur) : -1;
+  const shot = sw >= 0 ? pl.shot : (pl === S.des && pl.tgt && pl.tgt.type === 'over' ? 'over' : (pl.side > 0 ? 'fh' : 'bh'));
+  const K = shot === 'over' ? OKF : shot === 'srv' ? SKF : KF;
   let ps;
-  if (sw >= 0) ps = swingPose(sw);
+  const holding = S.phase === 'serve' && S.serve && S.serve.server === pl && sw < 0;
+  if (holding) ps = S.serve.stage === 'toss' ? mixPose(HOLD, keyPose(SKF, 0), 0.6) : HOLD;
+  else if (sw >= 0) ps = keyPose(K, sw);
   else {
     let prep = 0;
-    if (pl.tgt && S.phase === 'incoming') prep = Math.max(0, Math.min(1, 1 - (pl.tgt.t - (S.t - (pl.tgtAt || 0))) / 0.6));
-    ps = mixPose(READY, swingPose(0), smooth(prep));
+    if (pl === S.des && pl.tgt && S.phase === 'live') prep = Math.max(0, Math.min(1, 1 - (pl.tgt.t - (S.t - (pl.tgtAt || 0))) / 0.6));
+    ps = mixPose(READY, keyPose(K, 0), smooth(prep));
   }
-  if (pl.side < 0) {
+  if (shot === 'bh' && !holding) {
     const tt = sw >= 0 ? sw : 0; let i = 0; while (i < 2 && tt > KF[i + 1].t) i++;
     const u = smooth(Math.min(1, Math.max(0, (tt - KF[i].t) / (KF[i + 1].t - KF[i].t))));
     let fh = lerp3(FH_BACK[i], FH_BACK[i + 1], u);
@@ -346,42 +632,44 @@ function playerPose(pl) {
     ps = { yaw: -ps.yaw, wr: mirror(ps.wr), ax: mirror(ps.ax), fh };
   }
   const sp = Math.hypot(pl.vx, pl.vy), run = Math.min(1, sp / 3);
-  const crouch = 0.15 - run * 0.05 + (sw >= 0 ? 0.05 * Math.sin(sw * Math.PI) : 0);
-  return { ...ps, run, crouch, sp, sw };
+  const crouch = 0.15 - run * 0.05 + (sw >= 0 && shot !== 'over' ? 0.05 * Math.sin(sw * Math.PI) : 0) - (sw >= 0 && shot === 'over' ? 0.06 * Math.sin(sw * Math.PI) : 0);
+  return { ...ps, run, crouch, sp, sw, shot };
 }
 
 // Squelette complet en coordonnées monde (mètres) : utilisé par les deux rendus
 function skeleton(pl) {
-  const ps = playerPose(pl), c = ps.crouch, X = pl.x, Y = pl.y;
-  const Wd = v => [X + v[0], Y + v[1], v[2]];
+  const ps = playerPose(pl), k = pl.k, c = ps.crouch * k, X = pl.x, Y = pl.y, s = sg(pl);
+  const Wd = v => [X + s * v[0], Y + s * v[1], v[2]];
+  const K = v => mul3(v, k);
   const yaw = ps.yaw, hipYaw = yaw * 0.35;
-  const pelvis = [0, 0, 1.05 - c];
-  const chest = [0, 0.03, 1.60 - c];
-  const shR = add3(chest, rotZ([0.235, 0, 0], yaw)), shL = add3(chest, rotZ([-0.235, 0, 0], yaw));
-  const hpR = add3(pelvis, rotZ([0.125, 0, 0], hipYaw)), hpL = add3(pelvis, rotZ([-0.125, 0, 0], hipYaw));
-  const ph = pl.gait || 0, mv = ps.sp > 0.2 ? [pl.vx / ps.sp, pl.vy / ps.sp] : [0, 0];
+  const pelvis = [0, 0, 1.05 * k - c];
+  const chest = [0, 0.03 * k, 1.60 * k - c];
+  const shR = add3(chest, rotZ([0.235 * k, 0, 0], yaw)), shL = add3(chest, rotZ([-0.235 * k, 0, 0], yaw));
+  const hpR = add3(pelvis, rotZ([0.125 * k, 0, 0], hipYaw)), hpL = add3(pelvis, rotZ([-0.125 * k, 0, 0], hipYaw));
+  const ph = pl.gait || 0, mv = ps.sp > 0.2 ? [s * pl.vx / ps.sp, s * pl.vy / ps.sp] : [0, 0];
   const legs = {};
   for (const [sd, hp, nm] of [[1, hpR, 'R'], [-1, hpL, 'L']]) {
-    const k = Math.sin(ph + (sd > 0 ? 0 : Math.PI)) * ps.run, lift = Math.max(0, Math.cos(ph + (sd > 0 ? 0 : Math.PI))) * ps.run;
-    const foot = [hp[0] + sd * 0.17 + mv[0] * k * 0.38, hp[1] + mv[1] * k * 0.38 + 0.02, 0.09 + lift * 0.16];
-    const [knee] = ik2(hp, foot, 0.50, 0.47, [sd * 0.25, 1, 0.1]);
+    const kk = Math.sin(ph + (sd > 0 ? 0 : Math.PI)) * ps.run, lift = Math.max(0, Math.cos(ph + (sd > 0 ? 0 : Math.PI))) * ps.run;
+    const foot = [hp[0] + sd * 0.17 * k + mv[0] * kk * 0.38 * k, hp[1] + mv[1] * kk * 0.38 * k + 0.02, 0.09 * k + lift * 0.16 * k];
+    const [knee] = ik2(hp, foot, 0.50 * k, 0.47 * k, [sd * 0.25, 1, 0.1]);
     legs[nm] = { hip: Wd(hp), knee: Wd(knee), foot: Wd(foot) };
   }
-  const neck = [0, 0.02, 1.70 - c], head = [0, 0.05, 1.855 - c];
-  const wrR = ps.wr, [elR] = ik2(shR, wrR, 0.34, 0.30, [0.6, -0.4, -0.7]);
-  const wrL = ps.fh, [elL] = ik2(shL, wrL, 0.34, 0.30, [-0.6, -0.3, -0.7]);
+  const neck = [0, 0.02 * k, 1.70 * k - c], head = [0, 0.05 * k, 1.855 * k - c];
+  const wrR = K(ps.wr), [elR] = ik2(shR, wrR, 0.34 * k, 0.30 * k, [0.6, -0.4, -0.7]);
+  const wrL = K(ps.fh), [elL] = ik2(shL, wrL, 0.34 * k, 0.30 * k, [-0.6, -0.3, -0.7]);
+  const ax = [s * ps.ax[0], s * ps.ax[1], ps.ax[2]];
   return {
-    ps, yaw, hipYaw, pelvis: Wd(pelvis), chest: Wd(chest), neck: Wd(neck), head: Wd(head),
+    ps, yaw, hipYaw, face: pl.team ? Math.PI : 0, pelvis: Wd(pelvis), chest: Wd(chest), neck: Wd(neck), head: Wd(head),
     shR: Wd(shR), shL: Wd(shL), hpR: Wd(hpR), hpL: Wd(hpL),
-    elR: Wd(elR), wrR: Wd(wrR), elL: Wd(elL), wrL: Wd(wrL), legs, rkAx: ps.ax,
-    back: Wd(add3(lerp3(chest, pelvis, 0.35), rotZ([0, -0.13, 0], yaw)))
+    elR: Wd(elR), wrR: Wd(wrR), elL: Wd(elL), wrL: Wd(wrL), legs, rkAx: ax,
+    back: Wd(add3(lerp3(chest, pelvis, 0.35), rotZ([0, -0.13 * k, 0], yaw)))
   };
 }
 
-// Repère de la pala : manche a, normale de face n, binormale b ; centre du tamis H
-function racketFrame(wr, a) {
-  let n = sub3([0, 1, 0], mul3(a, a[1]));
-  if (len3(n) < 0.2) n = sub3([1, 0, 0], mul3(a, a[0]));
+// Repère de la pala : manche a, normale de face n, binormale b ; centre du tamis H. fy : sens du filet pour ce joueur (+1 / -1)
+function racketFrame(wr, a, fy = 1) {
+  let n = sub3([0, fy, 0], mul3(a, a[1] * fy));
+  if (len3(n) < 0.2) n = sub3([fy, 0, 0], mul3(a, a[0] * fy));
   n = nrm3(n);
   const b = nrm3(crs3(a, n));
   return { a, n, b, H: add3(wr, mul3(a, 0.315)) };
@@ -389,8 +677,9 @@ function racketFrame(wr, a) {
 
 window.PISTA = {
   CW, CL, SERV, R, G, BACK_GLASS, BACK_TOP, WALL_H, sideProfile, netH, clamp,
-  S, UI, update, launch, predict, hit, zoneDist, tap, setMode, relaunch,
+  S, UI, TEAMS, PATH, update, simPath, solve, fly, zoneDist, press, gesture, relaunch, toL, sg,
   CAM, CAMS, camUpdate, playerPose, skeleton, racketFrame, ik2,
+  seed: v => { seed = v >>> 0; },
   v3: { add3, sub3, mul3, dot3, len3, nrm3, crs3, lerp3, rotZ, smooth }
 };
 })();

@@ -9,15 +9,14 @@ const cv = document.getElementById('c');
 // ---------- Interface ----------
 const toastEl = document.getElementById('toast'); let toastT = 0;
 E.UI.toast = msg => { toastEl.textContent = msg; toastEl.classList.add('on'); toastT = 1.1; };
-E.UI.hud = () => { document.getElementById('n').textContent = S.streak; document.getElementById('best').textContent = S.best; };
+E.UI.hud = () => { document.getElementById('n').textContent = S.teams[0].pts; document.getElementById('best').textContent = S.teams[1].pts; };
+document.getElementById('opp').textContent = S.teams[1].short;
+document.getElementById('sub').textContent = 'Partido · vs ' + S.teams[1].short;
+const hintEl = document.getElementById('hint'), HINT0 = hintEl.textContent;
+E.UI.hint = msg => { hintEl.textContent = msg || HINT0; hintEl.style.opacity = msg || S.pointNo < 4 ? '' : '0'; };
 
 function btn(id, fn) { const el = document.getElementById(id);
   el.addEventListener('pointerdown', e => e.stopPropagation()); el.addEventListener('click', fn); return el; }
-const bMode = btn('bMode', () => {
-  E.setMode(S.mode === 'wall' ? 'feeder' : 'wall');
-  bMode.textContent = S.mode === 'wall' ? 'Lanceur' : 'Mur';
-  document.getElementById('sub').textContent = 'Entrenamiento · ' + (S.mode === 'wall' ? 'Pared' : 'Lanzadora');
-});
 const bAuto = btn('bAuto', () => { S.auto = !S.auto; bAuto.classList.toggle('on', S.auto); });
 const bCam = btn('bCam', () => {
   E.CAM.mode = E.CAM.mode === 'shoulder' ? 'classic' : 'shoulder';
@@ -25,7 +24,26 @@ const bCam = btn('bCam', () => {
   R.applyCam();
 });
 btn('bReset', () => E.relaunch());
-cv.addEventListener('pointerdown', e => { e.preventDefault(); E.tap(e.clientX / innerWidth); });
+
+// ---------- Gestes : toucher = frappe (au bon moment), glissé ↑ = globo, glissé ← → = direction ----------
+const ring = document.getElementById('swipe');
+let g = null;
+cv.addEventListener('pointerdown', e => {
+  e.preventDefault();
+  g = { id: e.pointerId, x: e.clientX, y: e.clientY, kind: null };
+  ring.style.left = e.clientX + 'px'; ring.style.top = e.clientY + 'px'; ring.classList.add('on');
+  E.press(e.clientX / innerWidth);
+});
+cv.addEventListener('pointermove', e => {
+  if (!g || g.id !== e.pointerId) return;
+  const dx = e.clientX - g.x, dy = e.clientY - g.y, th = Math.min(30, innerWidth * 0.07);
+  if (g.kind) E.gesture(g.kind, dx / innerWidth);          // le glissé continue d'ajuster la direction
+  else if (-dy > th && -dy > Math.abs(dx)) { g.kind = 'globo'; E.gesture('globo', dx / innerWidth); }
+  else if (Math.abs(dx) > th) { g.kind = 'dir'; E.gesture('dir', dx / innerWidth); }
+  ring.style.left = e.clientX + 'px'; ring.style.top = e.clientY + 'px';
+});
+const up = e => { if (g && g.id === e.pointerId) { g = null; ring.classList.remove('on'); } };
+cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
 
 // ---------- Rendu ----------
 let R = null;

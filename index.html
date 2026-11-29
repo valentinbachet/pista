@@ -36,11 +36,13 @@
     background:rgba(10,16,30,.5);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
     color:#f4ecdf;font-size:12.5px;font-weight:600;letter-spacing:.4px}
   #bar button.on{background:#f6d28b;color:#14213a;border-color:#f6d28b}
-  #hint{position:fixed;left:0;right:0;bottom:calc(env(safe-area-inset-bottom) + 62px);text-align:center;
+  #hint{transition:opacity .3s;position:fixed;left:0;right:0;bottom:calc(env(safe-area-inset-bottom) + 62px);text-align:center;
     font-size:11.5px;opacity:.6;pointer-events:none;padding:0 24px;text-shadow:0 1px 4px rgba(0,0,0,.6)}
   #load{position:fixed;left:0;right:0;top:46%;text-align:center;font-family:"Didot","Bodoni 72",Georgia,serif;font-style:italic;
     font-size:18px;color:#f6d28b;opacity:.8;pointer-events:none;transition:opacity .4s}
   body.ready #load{opacity:0}
+  #swipe{position:fixed;width:56px;height:56px;margin:-28px 0 0 -28px;border-radius:50%;border:2px solid rgba(246,210,139,.7);opacity:0;pointer-events:none;transition:opacity .25s}
+  #swipe.on{opacity:1;transition:none}
   #fps{display:none;position:fixed;left:8px;top:calc(env(safe-area-inset-top) + 64px);font:11px/1.3 ui-monospace,Menlo,monospace;
     background:rgba(0,0,0,.45);padding:3px 6px;border-radius:6px;pointer-events:none}
 </style>
@@ -48,15 +50,15 @@
 <body>
 <canvas id="c"></canvas>
 <div id="hud">
-  <div class="brand"><div class="t">Padel en Sevilla</div><div class="s" id="sub">Entrenamiento · Pared</div></div>
-  <div id="score"><div><b id="n">0</b><span>Golpes</span></div><div class="hi"><b id="best">0</b><span>Récord</span></div></div>
+  <div class="brand"><div class="t">Padel en Sevilla</div><div class="s" id="sub">Partido · vs Los Rayos</div></div>
+  <div id="score"><div class="hi"><b id="n">0</b><span>Nosotros</span></div><div><b id="best">0</b><span id="opp">Ellos</span></div></div>
 </div>
 <div id="toast"></div>
+<div id="swipe"></div>
 <div id="load">Chargement…</div>
 <div id="fps"></div>
-<div id="hint">Touchez pour frapper · le doigt donne la direction</div>
+<div id="hint">Touchez = frapper · glissez ↑ = globo · glissez ← → = direction</div>
 <div id="bar">
-  <button id="bMode">Lanceur</button>
   <button id="bAuto">Auto</button>
   <button id="bCam">Vue large</button>
   <button id="bReset">Relancer</button>

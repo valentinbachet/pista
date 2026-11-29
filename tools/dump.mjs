@@ -11,5 +11,5 @@ for (const m of r.listMeshes()) for (const p of m.listPrimitives()) {
   const g = a => Array.from(p.getAttribute(a).getArray());
   res[m.getName()] = { pos: g('POSITION'), uv: g('TEXCOORD_0'), j: g('JOINTS_0'), w: g('WEIGHTS_0'), idx: Array.from(p.getIndices().getArray()) };
 }
-for (const t of r.listTextures()) { console.log('tex', t.getName(), t.getMimeType()); if (t.getName() === 'T_Superhero_Male_Dark') fs.writeFileSync(texOut, t.getImage()); }
+for (const t of r.listTextures()) { console.log('tex', t.getName(), t.getMimeType()); if ((t.getName()===process.env.TEX||t.getName()==='T_Superhero_Male_Dark')) fs.writeFileSync(texOut, t.getImage()); }
 fs.writeFileSync(out, JSON.stringify(res));
