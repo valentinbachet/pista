@@ -34,7 +34,7 @@ const TEAMS = [
     style: { lob: 0.38, chiquita: 0.24, smash: 0.35, vibora: 0.35, err: 0.05, speed: 5.3 },
     players: [
       { name: 'Valentin', h: 1.98, home: -1, model: 'valentin', human: true, skill: 0.88 },   // revés (gauche)
-      { name: 'Agathe', h: 1.70, home: 1, model: 'agathe', skill: 0.8 }                       // drive (droite)
+      { name: 'Agathe', h: 1.80, home: 1, model: 'agathe', skill: 0.8 }                       // drive (droite)
     ] },
   { name: 'Santomé / Barral', short: 'Los Rayos', club: 'Club de barrio',
     style: { lob: 0.22, chiquita: 0.34, smash: 0.45, vibora: 0.4, err: 0.06, speed: 5.4 },
