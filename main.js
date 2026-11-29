@@ -25,11 +25,29 @@ const bCam = btn('bCam', () => {
 });
 btn('bReset', () => E.relaunch());
 
-// ---------- Gestes : toucher = frappe (au bon moment), glissé ↑ = globo, glissé ← → = direction ----------
+// ---------- Niveau (vitesse de jeu), mémorisé ----------
+const menu = document.getElementById('menu'), bLvl = document.getElementById('bLvl');
+let started = false, saved = 'normal';
+try { saved = localStorage.getItem('pista.level') || 'normal'; } catch (e) {}
+function pick(id) {
+  E.setLevel(id); bLvl.textContent = S.level.name;
+  try { localStorage.setItem('pista.level', S.levelId); } catch (e) {}
+  for (const b of menu.querySelectorAll('[data-lv]')) b.classList.toggle('on', b.dataset.lv === S.levelId);
+  menu.classList.remove('on'); started = true;
+}
+for (const b of menu.querySelectorAll('[data-lv]')) {
+  b.addEventListener('pointerdown', e => e.stopPropagation()); b.addEventListener('click', () => pick(b.dataset.lv));
+  b.classList.toggle('on', b.dataset.lv === saved);
+}
+E.setLevel(saved); bLvl.textContent = S.level.name;
+btn('bLvl', () => { started = false; menu.classList.add('on'); });
+if (qs.has('lv')) pick(qs.get('lv')); else menu.classList.add('on');
+
+// ---------- Gestes : toucher = frappe (au bon moment), glissé ↑ = globo, ↓ = smash (balle haute), ← → = direction / víbora ----------
 const ring = document.getElementById('swipe');
 let g = null;
 cv.addEventListener('pointerdown', e => {
-  e.preventDefault();
+  e.preventDefault(); if (!started) return;
   g = { id: e.pointerId, x: e.clientX, y: e.clientY, kind: null };
   ring.style.left = e.clientX + 'px'; ring.style.top = e.clientY + 'px'; ring.classList.add('on');
   E.press(e.clientX / innerWidth);
@@ -39,6 +57,7 @@ cv.addEventListener('pointermove', e => {
   const dx = e.clientX - g.x, dy = e.clientY - g.y, th = Math.min(30, innerWidth * 0.07);
   if (g.kind) E.gesture(g.kind, dx / innerWidth);          // le glissé continue d'ajuster la direction
   else if (-dy > th && -dy > Math.abs(dx)) { g.kind = 'globo'; E.gesture('globo', dx / innerWidth); }
+  else if (dy > th && dy > Math.abs(dx)) { g.kind = 'smash'; E.gesture('smash', dx / innerWidth); }
   else if (Math.abs(dx) > th) { g.kind = 'dir'; E.gesture('dir', dx / innerWidth); }
   ring.style.left = e.clientX + 'px'; ring.style.top = e.clientY + 'px';
 });
@@ -54,7 +73,7 @@ let fpsN = 0, fpsT = performance.now();
 async function boot() {
   if (use2d) R = window.RENDER2D;
   else {
-    try { const m = await import('./render3d.min.js?v=e2b'); R = m.default; }
+    try { const m = await import('./render3d.min.js?v=f2a'); R = m.default; }
     catch (err) { console.error(err); R = window.RENDER2D; }
   }
   await R.init(cv);
@@ -70,7 +89,8 @@ const STEP = 1 / 120;
 function frame(now) {
   acc += Math.min(0.1, (now - last) / 1000); last = now;
   const dtReal = (now - lastCam) / 1000;
-  while (acc >= STEP) { E.update(STEP); acc -= STEP; }
+  if (!started) acc = 0;
+  while (acc >= STEP) { E.update(STEP); acc -= STEP * 1 / E.timeScale(); }   // temps de jeu = temps réel × facteur du niveau
   if (toastT > 0 && (toastT -= dtReal) <= 0) toastEl.classList.remove('on');
   E.camUpdate(dtReal);
   lastCam = now;

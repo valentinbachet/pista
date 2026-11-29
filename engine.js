@@ -37,12 +37,21 @@ const TEAMS = [
       { name: 'Agathe', h: 1.80, home: 1, model: 'agathe', skill: 0.8 }                       // drive (droite)
     ] },
   { name: 'Santomé / Barral', short: 'Los Rayos', club: 'Club de barrio',
-    style: { lob: 0.22, chiquita: 0.34, smash: 0.45, vibora: 0.4, err: 0.06, speed: 5.4 },
+    style: { lob: 0.46, chiquita: 0.26, smash: 0.45, vibora: 0.4, err: 0.06, speed: 5.4 },
     players: [
       { name: 'Iker Santomé', h: 1.82, home: 1, model: 'santome', skill: 0.8 },
       { name: 'Nacho Barral', h: 1.87, home: -1, model: 'barral', skill: 0.8 }
     ] }
 ];
+
+// ---------- Niveaux (vitesse de jeu) ----------
+// f : facteur de temps global (appliqué par la boucle) ; win : fenêtre de timing (s de jeu) ; aim : dispersion du joueur ;
+// err / spd : fautes et vitesse de course des adversaires ; kick : part de smashs « por tres » de l'IA
+const LEVELS = {
+  tranquilo: { name: 'Tranquilo', f: 0.6, win: 0.3, aim: 0.5, err: 1.8, spd: -0.6, kick: 0.04, slow: 0.8 },
+  normal: { name: 'Normal', f: 0.8, win: 0.24, aim: 0.75, err: 1.3, spd: -0.3, kick: 0.1, slow: 0.85 },
+  pro: { name: 'Pro', f: 1, win: 0.2, aim: 1, err: 1, spd: 0, kick: 0.2, slow: 1 }
+};
 
 // ---------- État ----------
 const S = {
@@ -54,7 +63,7 @@ const S = {
   lastTeam: -1, lastHitter: null, nb: 0, ag: false, lastGlass: '', crossed: false, ballSide: 0, netTouch: false,
   serving: false, returnPending: false, serve: null, des: null, rally: 0, pointNo: 0, lastPoint: null,
   ball: { x: 0, y: -8, z: 1, vx: 0, vy: 0, vz: 0, s: 0, out: false, exitKind: '', py: -8, trail: [] },
-  pl: null
+  pl: null, level: LEVELS.normal, levelId: 'normal', marks: [], highBall: false
 };
 const sg = p => p.team ? -1 : 1;
 const toL = (p, x, y) => { const s = sg(p); return [x * s, y * s]; };   // monde ↔ local (involution)
@@ -68,6 +77,12 @@ function mkPlayer(def, team, idx) {
 S.players = TEAMS.flatMap((t, ti) => t.players.map((d, i) => mkPlayer(d, ti, i)));
 S.pl = S.players[0];
 for (const p of S.players) { const [x, y] = toL(p, p.home * 2.4, -8); p.x = x; p.y = y; }
+function setLevel(id) {
+  const L = LEVELS[id] || LEVELS.normal; S.level = L; S.levelId = LEVELS[id] ? id : 'normal';
+  for (const p of S.players) if (p.team === 1) p.vmax = TEAMS[1].style.speed + L.spd;
+}
+// facteur de temps courant : niveau × léger ralenti quand une balle haute arrive pour le joueur
+function timeScale() { return S.level.f * (S.highBall ? S.level.slow : 1); }
 
 // Interface utilisateur branchée par main.js (toast, score, son)
 const UI = { toast: () => {}, hud: () => {}, sound: () => {}, hint: () => {} };
@@ -84,11 +99,11 @@ function stepBall(b, dt, emit, rand) {
   // Sol
   if (b.z < R && b.vz < 0) {
     b.z = R;
-    const e = 0.74 - (b.s < 0 ? -b.s * 0.14 : 0);
+    const e = b.kick ? 1.0 : 0.74 - (b.s < 0 ? -b.s * 0.14 : 0);
     if (-b.vz < 0.35) { b.vz = 0; b.vx *= 0.98; b.vy *= 0.98; }
     else {
       b.vz = -b.vz * e;
-      const hf = Math.max(0.6, Math.min(0.95, 0.80 + 0.12 * b.s));
+      const hf = b.kick ? 0.62 : Math.max(0.6, Math.min(0.95, 0.80 + 0.12 * b.s)); b.kick = false;
       b.vx *= hf; b.vy *= hf; b.s *= 0.4;
       emit('floor');
     }
@@ -217,7 +232,7 @@ function bestFor(p) {
     sx = clamp(sx, -CW + 0.35, CW - 0.35);
     const sy = clamp(ly - 0.15, -CL + 0.3, type === 'ground' ? -0.8 : -1.3);
     const need = Math.hypot(sx - plx, sy - ply);
-    if (need <= p.vmax * q.t + 0.15) return { x: sx, y: sy, t: q.t, side, type, bz: q.z };
+    if (need <= p.vmax * q.t + 0.15) return { x: sx, y: sy, t: q.t, side, type, bz: q.z, bx: q.x, by: q.y };
   }
   return null;
 }
@@ -281,6 +296,7 @@ const WALLNAME = (k, w) => k === 'mesh' ? 'Grillage' : (w === 'back' ? 'Vitre du
 
 function onEvent(k, w) {
   const b = S.ball; log(k, w); UI.sound(k, w);
+  if (k === 'floor') { S.marks.push({ x: b.x, y: b.y, t: S.t }); if (S.marks.length > 4) S.marks.shift(); }
   if (S.phase === 'serve') { if (k === 'floor' && S.serve.stage === 'toss' && !S.serve.tb) S.serve.tb = S.t; return; }
   if (S.phase !== 'live') return;
   const sd = b.y < 0 ? 0 : 1, lt = S.lastTeam, recv = 1 - lt;
@@ -361,7 +377,7 @@ function doServe() {
   }
   const [wx, wy] = toL(p, tx, ty);
   [b.vx, b.vy, b.vz] = solve(b, wx, wy, { speed: rr(14, 17), spin: 0.25, clear: 0.2 });
-  b.s = 0.25; b.out = false; b.exitKind = '';
+  b.s = 0.25; b.kick = false; b.out = false; b.exitKind = '';
   S.phase = 'live'; S.serving = true; S.returnPending = true; S.lastTeam = p.team; S.lastHitter = p;
   S.nb = 0; S.ag = false; S.crossed = false; S.netTouch = false; S.ballSide = b.y < 0 ? 0 : 1; S.rally = 1;
   sv.stage = 'done';
@@ -376,17 +392,20 @@ function decideShot(p, q) {
   const over = p.shot === 'over', bajada = S.ag && S.lastGlass === 'glass:back' && b.z > 1.0;
   const human = p.human && !S.auto;
   let type;
+  let kick = false;
   if (human) {
-    if (over) type = q > 0.8 && ly > -6.5 ? 'smash' : q > 0.5 ? 'vibora' : 'bandeja';
+    // coups hauts au geste : toucher = bandeja, glissé latéral = víbora, ↓ = smash, ↑ = globo
+    if (over) { type = p.ovk === 'smash' ? 'smash' : p.ovk === 'vibora' ? 'vibora' : p.ovk === 'globo' ? 'lob' : 'bandeja';
+      if (type === 'smash' && q > 0.7 && ly > -4.8) kick = true; }
     else if (p.intent === 'globo') type = 'lob';
     else type = S.nb === 0 ? 'volley' : bajada ? 'bajada' : 'drive';
   } else {
     const r = rnd();
-    if (over) type = ly > -5.5 && r < st.smash ? 'smash' : r < st.smash + st.vibora ? 'vibora' : 'bandeja';
-    else if (S.nb === 0) type = oppNet ? (r < 0.16 ? 'lobv' : r < 0.6 ? 'block' : 'volley') : 'volley';
+    if (over) { type = p.ovk || overKind(p); if (type === 'smash' && ly > -4.4 && rnd() < (p.team ? S.level.kick : 0.2)) kick = true; }
+    else if (S.nb === 0) type = oppNet ? (r < 0.24 ? 'lobv' : r < 0.6 ? 'block' : 'volley') : 'volley';
     else if (bajada && r < 0.6) type = 'bajada';
     else if (oppNet) type = r < st.lob ? 'lob' : r < st.lob + st.chiquita ? 'chiquita' : 'drive';
-    else type = r < 0.12 ? 'lob' : r < 0.26 ? 'chiquita' : 'drive';
+    else type = r < 0.2 ? 'lob' : r < 0.32 ? 'chiquita' : 'drive';
   }
   // cible latérale (repère local, camp adverse y > 0)
   let tx;
@@ -405,21 +424,27 @@ function decideShot(p, q) {
     case 'chiquita': ty = rr(2.4, 4.4); o = { speed: 9 + 2 * q, spin: -0.2, clear: 0.12 }; break;
     case 'bandeja': ty = rr(7.2, 9.2); o = { speed: 14 + 3 * q, spin: -0.3, clear: 0.4 }; break;
     case 'vibora': tx = (tx >= 0 ? 1 : -1) * rr(3, 4.3); ty = rr(7.4, 9.2); o = { speed: 18 + 3 * q, spin: -0.4, clear: 0.3 }; break;
-    case 'smash': ty = rr(4.2, 6.2); o = { speed: 25 + 5 * q, spin: 0, clear: 0.2 }; break;
+    case 'smash': if (kick) { ty = rr(2.6, 3.6); o = { speed: 24 + 2 * q, spin: 0, clear: 0.15 }; }   // smash « por tres » : très frappé vers le bas
+      else { ty = rr(4.2, 6.2); o = { speed: 25 + 5 * q, spin: 0, clear: 0.2 }; } break;
     case 'bajada': ty = rr(6, 8.6); o = { speed: 20 + 4 * q, spin: 0.1, clear: 0.2 }; break;
   }
   // dispersion : timing + niveau du joueur
-  const sig = (1 - q) * 1.3 + (1 - p.skill) * 1.0;
+  const sig = ((1 - q) * 1.3 + (1 - p.skill) * 1.0) * (human ? S.level.aim : 1) * (kick ? 0.4 : 1);
   tx = clamp(tx + gauss() * sig, -4.6, 4.6); ty += gauss() * sig * 0.6;
   const vin = Math.hypot(b.vx, b.vy, b.vz), press = (1 + Math.max(0, (vin - 10) / 10)) * (b.z < 0.55 ? 1.6 : 1);
-  const errP = human ? (q < 0.25 ? 0.35 : 0) : st.err * (1.6 - q) * press * (type === 'smash' || type === 'vibora' ? 1.5 : 1);
-  if (rnd() < errP) {   // faute directe : filet, trop long ou trop large
+  const errP = human ? (q < 0.25 ? 0.35 : 0) + (type === 'smash' && ly < -7 ? 0.25 : 0)
+    : st.err * (p.team ? S.level.err : 1) * (1.6 - q) * press * (type === 'smash' || type === 'vibora' ? 1.5 : 1);
+  if (rnd() < errP) { kick = false;   // faute directe : filet, trop long ou trop large
     const r = rnd();
     if (r < 0.4) { ty = rr(0.6, 1.8); o.noNet = true; o.speed = o.speed || 14; delete o.apex; }
     else if (r < 0.75) ty = rr(10.3, 11.5);
     else tx = (tx >= 0 ? 1 : -1) * rr(5.3, 6);
   }
-  return { type, tx, ty, o };
+  return { type, tx, ty, o, kick };
+}
+function overKind(p) {   // IA : coup haut choisi dès le début du geste (pour l'animation)
+  const st = S.teams[p.team].style, [, ly] = toL(p, p.x, p.y), r = rnd();
+  return ly > -5.5 && r < st.smash ? 'smash' : r < st.smash + st.vibora ? 'vibora' : 'bandeja';
 }
 
 function doHit(p, q) {
@@ -427,8 +452,9 @@ function doHit(p, q) {
   const sh = decideShot(p, q);
   const [wx, wy] = toL(p, sh.tx, sh.ty);
   [b.vx, b.vy, b.vz] = solve(b, wx, wy, sh.o);
-  b.s = sh.o.spin || 0; b.out = false; b.exitKind = '';
-  if (p.human && !S.auto && SHOTNAME[sh.type]) UI.toast(SHOTNAME[sh.type]);
+  b.s = sh.o.spin || 0; b.kick = !!sh.kick; b.out = false; b.exitKind = '';
+  if (p.human && !S.auto && SHOTNAME[sh.type]) UI.toast(sh.kick ? 'Smash por tres' : SHOTNAME[sh.type]);
+  if (p.shot === 'over') p.ovk = sh.type === 'lob' ? 'bandeja' : sh.type;   // l'animation suit le coup réellement joué
   // après le coup : montée au filet ou repli
   const tm = S.teams[p.team], [, ly] = toL(p, p.x, p.y);
   if (sh.type === 'lob') { tm.net = true; S.teams[1 - p.team].net = false; }
@@ -462,6 +488,7 @@ function zoneDist(p) {
 }
 function startSwing(p, shot) {
   p.shot = shot; p.dur = shot === 'over' ? 0.4 : 0.32; p.swing = 0; p.swingHit = false;
+  if (shot === 'over') p.ovk = p.human && !S.auto ? (p.intent === 'smash' ? 'smash' : p.intent === 'dir' ? 'vibora' : p.intent === 'globo' ? 'globo' : 'bandeja') : overKind(p);
 }
 const CONTACT = { fh: 0.5, bh: 0.5, over: 0.6, srv: 0.55 };
 
@@ -472,10 +499,11 @@ function press(nx) {            // doigt posé ; nx : position horizontale, 0 (g
   if (S.phase === 'serve' && S.serve.server === p) { if (S.serve.stage === 'hold') toss(); return; }
   if (p.swing < 0) startSwing(p, p === S.des && p.tgt && p.tgt.type === 'over' ? 'over' : (p.side > 0 ? 'fh' : 'bh'));
 }
-function gesture(kind, dxN) {   // glissé : 'globo' (vers le haut) ou 'dir' ; dxN : déplacement horizontal / largeur d'écran
+function gesture(kind, dxN) {   // glissé : 'globo' (↑), 'smash' (↓) ou 'dir' (← →) ; dxN : déplacement horizontal / largeur d'écran
   const p = S.pl; if (S.auto) return;
-  if (kind === 'globo') p.intent = 'globo';
+  if (kind === 'globo' || kind === 'smash' || kind === 'dir') p.intent = kind;
   if (kind === 'dir' || Math.abs(dxN) > 0.04) p.aim = clamp(dxN * 14, -4.2, 4.2);   // la direction du glissé remplace celle du doigt
+  if (p.swing >= 0 && p.shot === 'over' && !p.swingHit) p.ovk = kind === 'smash' ? 'smash' : kind === 'dir' ? 'vibora' : kind === 'globo' ? 'globo' : p.ovk;
 }
 function relaunch() { for (const t of S.teams) t.pts = 0; S.pointNo = 0; S.serve = null; S.phase = 'dead'; S.deadT = 0.3; UI.hud(); }
 
@@ -516,6 +544,8 @@ function update(dt) {
   }
 
   if ((predT -= dt) <= 0) { predT = 0.08; simPath(); designate(); }
+  const pl = S.pl, hb = !S.auto && S.phase === 'live' && S.des === pl && pl.tgt && pl.tgt.type === 'over' && !(pl.swing >= 0 && pl.swingHit);
+  if (hb !== S.highBall) { S.highBall = hb; if (hb) UI.hint('¡Alta! Touchez = bandeja · glissez ← → = víbora · ↓ = smash · ↑ = globo'); else UI.hint(''); }
   for (const p of S.players) movePlayer(p, dt);
 
   // frappes
@@ -531,7 +561,7 @@ function update(dt) {
       // contact au plus près de la balle pendant le geste ; pour le joueur, la qualité dépend du timing de l'appui
       if (!p.swingHit && p.shot !== 'srv' && zd >= 0 && p.swing > 0.03 && (zd < 0.3 || (p.lastZone >= 0 && zd > p.lastZone) || p.swing > p.dur * 0.9)) {
         const q = ai ? clamp(rr(0.55, 1) * (0.7 + 0.3 * p.skill) + 0.1, 0, 1)
-          : clamp(1 - Math.abs(p.swing - CONTACT[p.shot] * p.dur) / 0.2, 0, 1) * clamp(1.15 - zd / 0.9, 0, 1);
+          : clamp(1 - Math.abs(p.swing - CONTACT[p.shot] * p.dur) / S.level.win, 0, 1) * clamp(1.15 - zd / 0.9, 0, 1);
         p.swing = Math.max(p.swing, CONTACT[p.shot] * p.dur);
         doHit(p, q);
       }
@@ -591,6 +621,26 @@ const OKF = [  // smash / bandeja / víbora : pala derrière la tête, main libr
   { t: 0.60, yaw: 0.10, wr: [0.30, 0.30, 2.20], ax: [0.02, 0.55, 0.83], fh: [-0.32, 0.05, 1.40] },
   { t: 1.00, yaw: 0.85, wr: [-0.22, 0.38, 1.12], ax: [-0.30, 0.45, -0.84], fh: [-0.30, -0.10, 1.10] }
 ];
+// trois coups hauts nettement différents
+const OKF_B = [  // bandeja : de profil, pala ouverte, geste court qui finit vers le filet
+  { t: 0.00, yaw: -1.10, wr: [0.45, -0.05, 1.85], ax: [0.35, -0.20, 0.91], fh: [-0.15, 0.45, 2.00] },
+  { t: 0.45, yaw: -0.95, wr: [0.55, -0.18, 1.95], ax: [0.55, -0.50, 0.67], fh: [-0.20, 0.40, 1.85] },
+  { t: 0.60, yaw: -0.60, wr: [0.45, 0.30, 1.95], ax: [0.30, 0.45, 0.84], fh: [-0.30, 0.15, 1.55] },
+  { t: 1.00, yaw: -0.30, wr: [0.12, 0.52, 1.45], ax: [-0.15, 0.85, 0.50], fh: [-0.35, -0.05, 1.20] }
+];
+const OKF_V = [  // víbora : plus latérale, coup de poignet qui traverse le corps vers le bas
+  { t: 0.00, yaw: -1.20, wr: [0.55, -0.25, 1.80], ax: [0.30, -0.65, 0.70], fh: [-0.20, 0.45, 1.90] },
+  { t: 0.45, yaw: -0.75, wr: [0.72, -0.10, 1.85], ax: [0.78, -0.35, 0.52], fh: [-0.25, 0.35, 1.70] },
+  { t: 0.60, yaw: -0.10, wr: [0.62, 0.30, 1.85], ax: [0.82, 0.45, 0.36], fh: [-0.32, 0.10, 1.40] },
+  { t: 1.00, yaw: 0.75, wr: [-0.30, 0.25, 1.05], ax: [-0.75, 0.20, -0.62], fh: [-0.30, -0.12, 1.10] }
+];
+const OKF_S = [  // smash : pala dans le dos, extension complète (avec petit saut), fin très basse
+  { t: 0.00, yaw: -1.05, wr: [0.30, -0.30, 2.00], ax: [-0.10, -0.50, -0.86], fh: [-0.22, 0.40, 2.15] },
+  { t: 0.45, yaw: -0.35, wr: [0.32, -0.05, 2.30], ax: [0.05, -0.20, 0.98], fh: [-0.30, 0.25, 1.80] },
+  { t: 0.60, yaw: 0.15, wr: [0.24, 0.22, 2.30], ax: [0.00, 0.45, 0.89], fh: [-0.32, 0.05, 1.35] },
+  { t: 1.00, yaw: 0.95, wr: [-0.30, 0.30, 0.95], ax: [-0.25, 0.35, -0.90], fh: [-0.30, -0.10, 1.05] }
+];
+const OVK = { bandeja: OKF_B, globo: OKF_B, vibora: OKF_V, smash: OKF_S };
 const SKF = [  // service à la cuillère
   { t: 0.00, yaw: -0.75, wr: [0.48, -0.40, 0.98], ax: [0.25, -0.70, 0.66], fh: [-0.05, 0.45, 0.95] },
   { t: 0.45, yaw: -0.25, wr: [0.55, 0.00, 0.74], ax: [0.80, 0.15, -0.58], fh: [-0.25, 0.35, 1.05] },
@@ -614,7 +664,7 @@ const mirror = v => [-v[0], v[1], v[2]];
 function playerPose(pl) {
   const sw = pl.swing >= 0 ? Math.min(1, pl.swing / pl.dur) : -1;
   const shot = sw >= 0 ? pl.shot : (pl === S.des && pl.tgt && pl.tgt.type === 'over' ? 'over' : (pl.side > 0 ? 'fh' : 'bh'));
-  const K = shot === 'over' ? OKF : shot === 'srv' ? SKF : KF;
+  const K = shot === 'over' ? (OVK[pl.ovk] || OKF) : shot === 'srv' ? SKF : KF;
   let ps;
   const holding = S.phase === 'serve' && S.serve && S.serve.server === pl && sw < 0;
   if (holding) ps = S.serve.stage === 'toss' ? mixPose(HOLD, keyPose(SKF, 0), 0.6) : HOLD;
@@ -633,13 +683,14 @@ function playerPose(pl) {
   }
   const sp = Math.hypot(pl.vx, pl.vy), run = Math.min(1, sp / 3);
   const crouch = 0.15 - run * 0.05 + (sw >= 0 && shot !== 'over' ? 0.05 * Math.sin(sw * Math.PI) : 0) - (sw >= 0 && shot === 'over' ? 0.06 * Math.sin(sw * Math.PI) : 0);
-  return { ...ps, run, crouch, sp, sw, shot };
+  const jump = sw >= 0 && shot === 'over' && pl.ovk === 'smash' ? 0.2 * Math.sin(Math.min(1, sw / 0.85) * Math.PI) : 0;
+  return { ...ps, run, crouch, sp, sw, shot, jump };
 }
 
 // Squelette complet en coordonnées monde (mètres) : utilisé par les deux rendus
 function skeleton(pl) {
   const ps = playerPose(pl), k = pl.k, c = ps.crouch * k, X = pl.x, Y = pl.y, s = sg(pl);
-  const Wd = v => [X + s * v[0], Y + s * v[1], v[2]];
+  const jz = ps.jump || 0, Wd = v => [X + s * v[0], Y + s * v[1], v[2] + jz];
   const K = v => mul3(v, k);
   const yaw = ps.yaw, hipYaw = yaw * 0.35;
   const pelvis = [0, 0, 1.05 * k - c];
@@ -677,7 +728,7 @@ function racketFrame(wr, a, fy = 1) {
 
 window.PISTA = {
   CW, CL, SERV, R, G, BACK_GLASS, BACK_TOP, WALL_H, sideProfile, netH, clamp,
-  S, UI, TEAMS, PATH, update, simPath, solve, fly, zoneDist, press, gesture, relaunch, toL, sg,
+  S, UI, TEAMS, PATH, LEVELS, setLevel, timeScale, update, simPath, solve, fly, zoneDist, press, gesture, relaunch, toL, sg,
   CAM, CAMS, camUpdate, playerPose, skeleton, racketFrame, ik2,
   seed: v => { seed = v >>> 0; },
   v3: { add3, sub3, mul3, dot3, len3, nrm3, crs3, lerp3, rotZ, smooth }

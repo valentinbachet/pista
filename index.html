@@ -45,6 +45,18 @@
   #swipe.on{opacity:1;transition:none}
   #fps{display:none;position:fixed;left:8px;top:calc(env(safe-area-inset-top) + 64px);font:11px/1.3 ui-monospace,Menlo,monospace;
     background:rgba(0,0,0,.45);padding:3px 6px;border-radius:6px;pointer-events:none}
+  #menu{position:fixed;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;gap:12px;
+    background:rgba(10,16,30,.55);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);z-index:5}
+  #menu.on{display:flex}
+  #menu h2{margin:0 0 2px;font-family:"Didot","Bodoni 72",Georgia,serif;font-style:italic;font-weight:400;font-size:30px;color:#f6d28b}
+  #menu p{margin:0 0 10px;font-size:11px;letter-spacing:2px;text-transform:uppercase;opacity:.7}
+  #menu button{width:240px;padding:12px 16px;border-radius:16px;border:1px solid rgba(255,255,255,.18);background:rgba(10,16,30,.6);
+    color:#f4ecdf;text-align:left;font:inherit}
+  #menu button b{display:block;font-size:17px;font-weight:700}
+  #menu button span{display:block;font-size:11.5px;opacity:.7;margin-top:2px}
+  #menu button.on{border-color:#f6d28b;box-shadow:0 0 0 1px #f6d28b inset}
+  #menu button.on b{color:#f6d28b}
+  #menu .help{margin-top:10px;font-size:11px;opacity:.65;text-align:center;line-height:1.6;max-width:280px}
 </style>
 </head>
 <body>
@@ -58,13 +70,22 @@
 <div id="load">Chargement…</div>
 <div id="fps"></div>
 <div id="hint">Touchez = frapper · glissez ↑ = globo · glissez ← → = direction</div>
+<div id="menu">
+  <h2>Padel en Sevilla</h2>
+  <p>Vitesse de jeu</p>
+  <button data-lv="tranquilo"><b>Tranquilo</b><span>Jeu ralenti, timing large, visée assistée</span></button>
+  <button data-lv="normal"><b>Normal</b><span>Un peu ralenti, adversaires plus vifs</span></button>
+  <button data-lv="pro"><b>Pro</b><span>Vitesse réelle, timing serré</span></button>
+  <div class="help">Touchez au bon moment pour frapper · glissez ← → pour viser · ↑ globo<br>Balle haute (cercle doré) : touchez = bandeja · ← → = víbora · ↓ = smash</div>
+</div>
 <div id="bar">
+  <button id="bLvl">Normal</button>
   <button id="bAuto">Auto</button>
   <button id="bCam">Vue large</button>
   <button id="bReset">Relancer</button>
 </div>
-<script src="engine.js?v=e2b"></script>
-<script src="render2d.js?v=e2b"></script>
-<script src="main.js?v=e2b"></script>
+<script src="engine.js?v=f2a"></script>
+<script src="render2d.js?v=f2a"></script>
+<script src="main.js?v=f2a"></script>
 </body>
 </html>

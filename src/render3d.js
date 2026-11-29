@@ -281,7 +281,7 @@ function buildNet() {
 }
 
 // ---------- Balle ----------
-let ball, ballShadow, trail;
+let ball, ballShadow, trail, aimRing, aimDot, marks = [];
 function buildBall() {
   const T = THREE;
   ball = new T.Mesh(new T.SphereGeometry(BR, 18, 12), M.ball); ball.castShadow = true; scene.add(ball);
@@ -290,8 +290,33 @@ function buildBall() {
   const st = canvasTex(64, 64, (x, w) => { const g = x.createRadialGradient(w / 2, w / 2, 0, w / 2, w / 2, w / 2); g.addColorStop(0, 'rgba(0,0,10,0.55)'); g.addColorStop(1, 'rgba(0,0,10,0)'); x.fillStyle = g; x.fillRect(0, 0, w, w); }, { clamp: true });
   ballShadow = new T.Mesh(new T.PlaneGeometry(1, 1), new T.MeshBasicMaterial({ map: st, transparent: true, depthWrite: false }));
   ballShadow.rotation.x = -Math.PI / 2; ballShadow.renderOrder = 1; scene.add(ballShadow);
-  const tm = new T.MeshBasicMaterial({ color: 0xe6f75a, transparent: true, opacity: 0.18, depthWrite: false, blending: T.AdditiveBlending });
+  const tm = new T.MeshBasicMaterial({ color: 0xe6f75a, transparent: true, opacity: 0.32, depthWrite: false, blending: T.AdditiveBlending });
   trail = new T.InstancedMesh(new T.SphereGeometry(BR, 8, 6), tm, 10); trail.frustumCulled = false; scene.add(trail);
+  // cercle d'anticipation : où Valentin va frapper (doré et plus grand pour une balle haute)
+  const flat = (g, mat) => { const m = new T.Mesh(g, mat); m.rotation.x = -Math.PI / 2; m.renderOrder = 2; m.visible = false; scene.add(m); return m; };
+  const ringMat = () => new T.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8, depthWrite: false, fog: false });
+  aimRing = flat(new T.RingGeometry(0.42, 0.5, 40), ringMat());
+  aimDot = flat(new T.CircleGeometry(0.1, 20), ringMat());
+  // marques de rebond (les 4 derniers), qui s'effacent
+  const mg = new T.RingGeometry(0.05, 0.11, 20);
+  for (let i = 0; i < 4; i++) marks.push(flat(mg, new T.MeshBasicMaterial({ color: 0xf2ff9a, transparent: true, opacity: 0, depthWrite: false, fog: false })));
+}
+function updateMarkers(now) {
+  const pl = S.pl, t = pl.tgt, on = S.phase === 'live' && S.des === pl && t && t.bx !== undefined && !(pl.swing >= 0 && pl.swingHit);
+  aimRing.visible = aimDot.visible = !!on;
+  if (on) {
+    const hi = t.type === 'over', rem = Math.max(0, t.t - (S.t - pl.tgtAt));
+    const pulse = 1 + 0.08 * Math.sin(now / 90), sc = (hi ? 1.25 : 0.8) * (0.85 + Math.min(1, rem / 1.2) * 0.6) * (hi ? pulse : 1);
+    setV(aimRing.position, t.bx, t.by, 0.02); aimRing.scale.set(sc, sc, 1);
+    setV(aimDot.position, t.bx, t.by, 0.021);
+    const col = hi ? 0xffc34d : 0xe8f56a; aimRing.material.color.setHex(col); aimDot.material.color.setHex(col);
+    aimRing.material.opacity = hi ? 0.95 : 0.7;
+  }
+  marks.forEach((m, i) => {
+    const k = S.marks[i]; if (!k) { m.visible = false; return; }
+    const age = S.t - k.t; m.visible = age < 1.6;
+    setV(m.position, k.x, k.y, 0.016); m.material.opacity = Math.max(0, 0.85 * (1 - age / 1.6)); m.scale.setScalar(1 + age * 0.6);
+  });
 }
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _p = new THREE.Vector3();
 function updateBall() {
@@ -303,7 +328,7 @@ function updateBall() {
   ball.rotation.x -= b.vy * 0.02; ball.rotation.z -= b.vx * 0.02;
   setV(ballShadow.position, b.x, b.y, 0.015);
   const sc = (0.09 + b.z * 0.03) * Math.max(1, k * 0.7); ballShadow.scale.set(sc, sc, 1);
-  ballShadow.material.opacity = Math.max(0.2, 1 - b.z / 5);
+  ballShadow.material.opacity = Math.max(0.45, 1 - b.z / 6);
   const tr = b.trail;
   for (let i = 0; i < 10; i++) {
     const p = tr[i]; if (!p) { _s.setScalar(0); _m.compose(_p.set(0, -10, 0), _q, _s); trail.setMatrixAt(i, _m); continue; }
@@ -485,7 +510,7 @@ function updatePlayer(P) {
   setV(P.root.position, pl.x, pl.y, 0);
   P.root.updateMatrixWorld(true);
   const crouch = sk.ps.crouch * pl.k;
-  const pelvisW = V(pl.x, pl.y, P.pelvisH - crouch * 1.1);
+  const pelvisW = V(pl.x, pl.y, P.pelvisH - crouch * 1.1 + (sk.ps.jump || 0));
   bn.pelvis.position.copy(bn.pelvis.parent.worldToLocal(pelvisW.clone()));
   // directions (angle local du moteur → monde, en tenant compte du sens du joueur)
   const left = a => { const r = E.v3.rotZ([1, 0, 0], a + face); return V(-r[0], -r[1], 0).normalize(); };
@@ -571,7 +596,7 @@ function resize() {
 let perfN = 0, perfT = 0, lastT = 0;
 function frame(now, dt) {
   syncCamera();
-  updateBall();
+  updateBall(); updateMarkers(now);
   updatePlayers();
   renderer.render(scene, camera);
   // résolution adaptative
@@ -596,6 +621,6 @@ async function init(canvas) {
 function project(x, y, z) {   // pour les tests : point monde → pixels écran
   const v = V(x, y, z).project(camera); return [(v.x + 1) / 2 * W, (1 - v.y) / 2 * H, F / V(x, y, z).applyMatrix4(camera.matrixWorldInverse).negate().z];
 }
-function draw() { syncCamera(); updateBall(); updatePlayers(); renderer.render(scene, camera); }
+function draw() { syncCamera(); updateBall(); updateMarkers(performance.now()); updatePlayers(); renderer.render(scene, camera); }
 const info = () => `${renderer.info.render.calls} appels · ${(renderer.info.render.triangles / 1000).toFixed(0)}k tri · ×${DPR}`;
 export default { init, frame, applyCam, resize, draw, P: project, info, players: () => PL, canvas: () => cv, three: () => ({ renderer, scene, camera }) };
