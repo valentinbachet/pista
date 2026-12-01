@@ -33,6 +33,14 @@ function run(level, seedV) {
         plan = null;
       }
     }
+    // joystick simulé : vers le point de frappe, avec 0,25 s de retard de réaction (si STICK=1)
+    if (process.env.STICK === '1' && S.phase === 'live') {
+      if (S.des === pl && pl.tgt && S.t - pl.tgtAt > -1) {
+        if (pl._tg !== S.rally + ':' + S.pointNo) { pl._tg = S.rally + ':' + S.pointNo; pl._seenT = S.t; }
+        const dx = pl.tgt.x - pl.x, dy = pl.tgt.y - pl.y, d = Math.hypot(dx, dy);
+        if (S.t - pl._seenT > 0.25 * S.level.f && d > 0.12) E.stick(dx / Math.max(d, 0.6), dy / Math.max(d, 0.6), true); else E.stick(0, 0, false);
+      } else E.stick(0, 0, false);
+    }
     const before = S.events.length;
     E.update(ST);
     for (const ev of S.events.slice(Math.max(0, before - 1))) {

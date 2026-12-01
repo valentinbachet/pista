@@ -52,16 +52,33 @@ btn('bHelpOk', () => { help.classList.remove('on'); try { localStorage.setItem('
 help.addEventListener('pointerdown', e => e.stopPropagation());
 if (qs.has('lv')) pick(qs.get('lv')); else menu.classList.add('on');
 
-// ---------- Gestes : toucher = frappe (au bon moment), glissé ↑ = globo, ↓ = smash (balle haute), ← → = direction / víbora ----------
+// ---------- Pouce gauche : joystick (apparaît où le pouce se pose) ----------
+const joy = document.getElementById('joy'), knob = joy.querySelector('i'), JR = 46;
+let js = null;
+const isLeft = x => x < innerWidth * 0.45;
+function joyMove(e) {
+  let dx = e.clientX - js.x, dy = e.clientY - js.y; const d = Math.hypot(dx, dy);
+  if (d > JR) { dx *= JR / d; dy *= JR / d; }
+  knob.style.transform = `translate(${dx}px,${dy}px)`;
+  E.stick(dx / JR, -dy / JR, true);       // haut de l'écran = vers le filet
+}
+// ---------- Pouce droit / gestes : toucher = frappe (au bon moment), glissé ↑ = globo, ↓ = smash (balle haute), ← → = direction / víbora ----------
 const ring = document.getElementById('swipe');
 let g = null;
 cv.addEventListener('pointerdown', e => {
   e.preventDefault(); if (!started) return;
+  if (isLeft(e.clientX) && !js && !(S.phase === 'serve' && S.serve && S.serve.server === S.pl)) {
+    js = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    joy.style.left = e.clientX + 'px'; joy.style.top = e.clientY + 'px'; joy.classList.add('on'); joyMove(e); return;
+  }
+  if (g) return;
   g = { id: e.pointerId, x: e.clientX, y: e.clientY, kind: null };
   ring.style.left = e.clientX + 'px'; ring.style.top = e.clientY + 'px'; ring.classList.add('on');
-  E.press(e.clientX / innerWidth);
+  E.press(isLeft(0) ? clamp01((e.clientX / innerWidth - 0.45) / 0.55) : e.clientX / innerWidth);   // la zone de droite couvre toute la largeur de visée
 });
+function clamp01(v) { return Math.max(0, Math.min(1, v)); }
 cv.addEventListener('pointermove', e => {
+  if (js && js.id === e.pointerId) return joyMove(e);
   if (!g || g.id !== e.pointerId) return;
   const dx = e.clientX - g.x, dy = e.clientY - g.y, th = Math.min(30, innerWidth * 0.07);
   if (g.kind) E.gesture(g.kind, dx / innerWidth);          // le glissé continue d'ajuster la direction
@@ -70,7 +87,10 @@ cv.addEventListener('pointermove', e => {
   else if (Math.abs(dx) > th) { g.kind = 'dir'; E.gesture('dir', dx / innerWidth); }
   ring.style.left = e.clientX + 'px'; ring.style.top = e.clientY + 'px';
 });
-const up = e => { if (g && g.id === e.pointerId) { g = null; ring.classList.remove('on'); } };
+const up = e => {
+  if (js && js.id === e.pointerId) { js = null; joy.classList.remove('on'); knob.style.transform = ''; E.stick(0, 0, false); }
+  if (g && g.id === e.pointerId) { g = null; ring.classList.remove('on'); }
+};
 cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
 
 // ---------- Rendu ----------
@@ -82,7 +102,7 @@ let fpsN = 0, fpsT = performance.now();
 async function boot() {
   if (use2d) R = window.RENDER2D;
   else {
-    try { const m = await import('./render3d.min.js?v=f2b'); R = m.default; }
+    try { const m = await import('./render3d.min.js?v=f2c'); R = m.default; }
     catch (err) { console.error(err); R = window.RENDER2D; }
   }
   await R.init(cv);

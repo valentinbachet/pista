@@ -48,9 +48,9 @@ const TEAMS = [
 // f : facteur de temps global (appliqué par la boucle) ; win : fenêtre de timing (s de jeu) ; aim : dispersion du joueur ;
 // err / spd : fautes et vitesse de course des adversaires ; kick : part de smashs « por tres » de l'IA
 const LEVELS = {
-  tranquilo: { name: 'Tranquilo', f: 0.6, win: 0.3, aim: 0.5, err: 1.8, spd: -0.6, kick: 0.04, slow: 0.8 },
-  normal: { name: 'Normal', f: 0.8, win: 0.24, aim: 0.75, err: 1.3, spd: -0.3, kick: 0.1, slow: 0.85 },
-  pro: { name: 'Pro', f: 1, win: 0.2, aim: 1, err: 1, spd: 0, kick: 0.2, slow: 1 }
+  tranquilo: { name: 'Tranquilo', assist: 1, reach: 1.3, f: 0.6, win: 0.3, aim: 0.5, err: 1.8, spd: -0.6, kick: 0.04, slow: 0.8 },
+  normal: { name: 'Normal', assist: 0.75, reach: 1.1, f: 0.8, win: 0.24, aim: 0.75, err: 1.3, spd: -0.3, kick: 0.1, slow: 0.85 },
+  pro: { name: 'Pro', assist: 0, reach: 0.95, f: 1, win: 0.2, aim: 1, err: 1, spd: 0, kick: 0.2, slow: 1 }
 };
 
 // ---------- État ----------
@@ -63,7 +63,7 @@ const S = {
   lastTeam: -1, lastHitter: null, nb: 0, ag: false, lastGlass: '', crossed: false, ballSide: 0, netTouch: false,
   serving: false, returnPending: false, serve: null, des: null, rally: 0, pointNo: 0, lastPoint: null,
   ball: { x: 0, y: -8, z: 1, vx: 0, vy: 0, vz: 0, s: 0, out: false, exitKind: '', py: -8, trail: [] },
-  pl: null, level: LEVELS.normal, levelId: 'normal', marks: [], highBall: false
+  pl: null, stick: { x: 0, y: 0, on: false }, level: LEVELS.normal, levelId: 'normal', marks: [], highBall: false
 };
 const sg = p => p.team ? -1 : 1;
 const toL = (p, x, y) => { const s = sg(p); return [x * s, y * s]; };   // monde ↔ local (involution)
@@ -271,20 +271,31 @@ function formation(p) {
   return [x, y];
 }
 function movePlayer(p, dt) {
-  let tl, fast = false;
-  if (p === S.des && p.tgt) { tl = [p.tgt.x, p.tgt.y]; fast = true; p.side = p.tgt.side; }
+  let tl, fast = false, wx = null, wy = null;
+  const human = p.human && !S.auto && S.phase === 'live', st = S.stick;
+  if (human && st.on && Math.hypot(st.x, st.y) > 0.15) {          // joystick (pouce gauche) : priorité absolue
+    p.manual = true; const s = sg(p); wx = st.x * p.vmax * s; wy = st.y * p.vmax * s;
+    if (p === S.des && p.tgt) { const [plx] = toL(p, p.x, p.y), [blx] = toL(p, p.tgt.bx, p.tgt.by); p.side = p.tgt.type === 'over' || blx >= plx - 0.2 ? 1 : -1; }
+  } else if (p === S.des && p.tgt && (!human || S.level.assist > 0)) {   // assistance : on file vers la balle
+    tl = [p.tgt.x, p.tgt.y]; fast = true; p.side = p.tgt.side;
+  } else if (human && p.manual) { wx = 0; wy = 0; }                  // on reste où le joueur s'est placé
   else tl = formation(p);
-  const [tx, ty] = toL(p, tl[0], tl[1]);
-  const dx = tx - p.x, dy = ty - p.y, d = Math.hypot(dx, dy), vmax = fast ? p.vmax : Math.min(p.vmax, 4.2);
-  const want = d > 0.02 ? Math.min(vmax, d * 6) : 0;
-  const ax = (d > 0 ? dx / d * want : 0) - p.vx, ay = (d > 0 ? dy / d * want : 0) - p.vy;
+  let ax, ay;
+  if (wx !== null) { ax = wx - p.vx; ay = wy - p.vy; }
+  else {
+    const [tx, ty] = toL(p, tl[0], tl[1]);
+    const dx = tx - p.x, dy = ty - p.y, d = Math.hypot(dx, dy);
+    const vmax = fast ? p.vmax * (human ? S.level.assist : 1) : Math.min(p.vmax, 4.2);
+    const want = d > 0.02 ? Math.min(vmax, d * 6) : 0;
+    ax = (d > 0 ? dx / d * want : 0) - p.vx; ay = (d > 0 ? dy / d * want : 0) - p.vy;
+  }
   const acc = Math.min(1, dt * 14);
   p.vx += ax * acc; p.vy += ay * acc;
   p.x = clamp(p.x + p.vx * dt, -CW + 0.3, CW - 0.3);
   p.y = p.team ? clamp(p.y + p.vy * dt, 0.5, CL - 0.3) : clamp(p.y + p.vy * dt, -CL + 0.3, -0.5);
   const sp = Math.hypot(p.vx, p.vy);
   p.gait += dt * (8 + sp * 1.6);
-  if (!(p === S.des && p.tgt) && sp < 0.5) {   // au repos : coup droit ou revers selon la balle
+  if (!(p === S.des && p.tgt) && sp < 0.5 && !(human && st.on)) {   // au repos : coup droit ou revers selon la balle
     const [blx] = toL(p, S.ball.x, S.ball.y), [plx] = toL(p, p.x, p.y);
     if (Math.abs(blx - plx) > 0.6) p.side = blx > plx ? 1 : -1;
   }
@@ -355,6 +366,7 @@ function setupServe() {
   const sv = S.serve; sv.again = false; sv.stage = 'wait'; sv.t0 = S.t; sv.tb = 0;
   const [sx] = toL(sv.server, sv.side * 2.2, 0);
   sv.boxSign = -Math.sign(sx);
+  for (const p of S.players) p.manual = false;
   S.phase = 'serve'; S.lastTeam = -1; S.nb = 0; S.des = null; S.rally = 0;
   S.teams[sv.team].net = true; S.teams[1 - sv.team].net = false;
   UI.hint(sv.server.human && !S.auto ? 'Touchez pour servir · le doigt vise le carré' : '');
@@ -483,8 +495,8 @@ function zoneDist(p) {
   if (S.nb === 1 && !S.ag && bly < -8.9) return -1;      // on laisse venir la vitre
   const over = p.shot === 'over';
   if (over ? (b.z < 1.55 || b.z > 3.1) : (b.z < 0.12 || b.z > 1.95)) return -1;
-  const [cx, cy] = contactPt(p), d = Math.hypot(b.x - cx, b.y - cy);
-  return d < 0.9 ? d : -1;
+  const [cx, cy] = contactPt(p), d = Math.hypot(b.x - cx, b.y - cy), R = p.human && !S.auto ? S.level.reach : 0.9;
+  return d < R ? d : -1;
 }
 function startSwing(p, shot) {
   p.shot = shot; p.dur = shot === 'over' ? 0.4 : 0.32; p.swing = 0; p.swingHit = false;
@@ -505,6 +517,7 @@ function gesture(kind, dxN) {   // glissé : 'globo' (↑), 'smash' (↓) ou 'di
   if (kind === 'dir' || Math.abs(dxN) > 0.04) p.aim = clamp(dxN * 14, -4.2, 4.2);   // la direction du glissé remplace celle du doigt
   if (p.swing >= 0 && p.shot === 'over' && !p.swingHit) p.ovk = kind === 'smash' ? 'smash' : kind === 'dir' ? 'vibora' : kind === 'globo' ? 'globo' : p.ovk;
 }
+function stick(x, y, on) { S.stick.x = clamp(x, -1, 1); S.stick.y = clamp(y, -1, 1); S.stick.on = !!on; }
 function relaunch() { for (const t of S.teams) t.pts = 0; S.pointNo = 0; S.serve = null; S.phase = 'dead'; S.deadT = 0.3; UI.hud(); }
 
 // ---------- Mise à jour ----------
@@ -561,7 +574,7 @@ function update(dt) {
       // contact au plus près de la balle pendant le geste ; pour le joueur, la qualité dépend du timing de l'appui
       if (!p.swingHit && p.shot !== 'srv' && zd >= 0 && p.swing > 0.03 && (zd < 0.3 || (p.lastZone >= 0 && zd > p.lastZone) || p.swing > p.dur * 0.9)) {
         const q = ai ? clamp(rr(0.55, 1) * (0.7 + 0.3 * p.skill) + 0.1, 0, 1)
-          : clamp(1 - Math.abs(p.swing - CONTACT[p.shot] * p.dur) / S.level.win, 0, 1) * clamp(1.15 - zd / 0.9, 0, 1);
+          : clamp(1 - Math.abs(p.swing - CONTACT[p.shot] * p.dur) / S.level.win, 0, 1) * clamp(1.15 - zd / S.level.reach, 0, 1);
         p.swing = Math.max(p.swing, CONTACT[p.shot] * p.dur);
         doHit(p, q);
       }
@@ -728,7 +741,7 @@ function racketFrame(wr, a, fy = 1) {
 
 window.PISTA = {
   CW, CL, SERV, R, G, BACK_GLASS, BACK_TOP, WALL_H, sideProfile, netH, clamp,
-  S, UI, TEAMS, PATH, LEVELS, setLevel, timeScale, update, simPath, solve, fly, zoneDist, press, gesture, relaunch, toL, sg,
+  S, UI, TEAMS, PATH, LEVELS, setLevel, stick, timeScale, update, simPath, solve, fly, zoneDist, press, gesture, relaunch, toL, sg,
   CAM, CAMS, camUpdate, playerPose, skeleton, racketFrame, ik2,
   seed: v => { seed = v >>> 0; },
   v3: { add3, sub3, mul3, dot3, len3, nrm3, crs3, lerp3, rotZ, smooth }
