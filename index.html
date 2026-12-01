@@ -57,6 +57,20 @@
   #menu button.on{border-color:#f6d28b;box-shadow:0 0 0 1px #f6d28b inset}
   #menu button.on b{color:#f6d28b}
   #menu .help{margin-top:10px;font-size:11px;opacity:.65;text-align:center;line-height:1.6;max-width:280px}
+  #bHelp{position:fixed;right:14px;top:calc(env(safe-area-inset-top) + 66px);width:34px;height:34px;border-radius:50%;
+    border:1px solid rgba(255,255,255,.2);background:rgba(10,16,30,.5);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
+    color:#f6d28b;font:700 17px/1 Georgia,serif;z-index:4}
+  #help{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(10,16,30,.6);
+    backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);z-index:6}
+  #help.on{display:flex}
+  #help .card{width:min(330px,88vw);background:rgba(16,24,44,.92);border:1px solid rgba(246,210,139,.35);border-radius:20px;padding:18px 18px 14px}
+  #help h3{margin:0 0 12px;font-family:"Didot","Bodoni 72",Georgia,serif;font-style:italic;font-weight:400;font-size:24px;color:#f6d28b}
+  #help dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:8px 12px;font-size:13px;line-height:1.35}
+  #help dt{font-weight:700;color:#fff;white-space:nowrap}
+  #help dd{margin:0;opacity:.85}
+  #help .sep{grid-column:1/3;border-top:1px solid rgba(255,255,255,.12);margin:2px 0}
+  #help .gold{color:#ffc34d}
+  #help button{margin-top:14px;width:100%;height:40px;border-radius:20px;border:0;background:#f6d28b;color:#14213a;font:600 14px/1 inherit}
 </style>
 </head>
 <body>
@@ -78,14 +92,34 @@
   <button data-lv="pro"><b>Pro</b><span>Vitesse réelle, timing serré</span></button>
   <div class="help">Touchez au bon moment pour frapper · glissez ← → pour viser · ↑ globo<br>Balle haute (cercle doré) : touchez = bandeja · ← → = víbora · ↓ = smash</div>
 </div>
+<button id="bHelp" aria-label="Commandes">?</button>
+<div id="help"><div class="card">
+  <h3>Commandes</h3>
+  <dl>
+    <dt>Déplacement</dt><dd>Automatique : ton joueur se place seul sur la balle</dd>
+    <dt>Service</dt><dd>Touchez ; le doigt (gauche/droite) vise le carré</dd>
+    <dt>Frapper</dt><dd>Touchez quand la balle arrive sur le cercle jaune : bon timing = coup fort et précis</dd>
+    <dt>Viser</dt><dd>Glissez ← → en touchant</dd>
+    <dt>Globo</dt><dd>Glissez ↑</dd>
+    <div class="sep"></div>
+    <dt class="gold">Balle haute</dt><dd>Cercle doré au sol, le jeu ralentit un peu</dd>
+    <dt>Bandeja</dt><dd>Touchez</dd>
+    <dt>Víbora</dt><dd>Glissez ← → (côté visé)</dd>
+    <dt>Smash</dt><dd>Glissez ↓ (près du filet : ¡por tres!)</dd>
+    <dt>Globo</dt><dd>Glissez ↑</dd>
+    <div class="sep"></div>
+    <dt>Auto</dt><dd>L'ordinateur joue à ta place</dd>
+  </dl>
+  <button id="bHelpOk">¡Vamos!</button>
+</div></div>
 <div id="bar">
   <button id="bLvl">Normal</button>
   <button id="bAuto">Auto</button>
   <button id="bCam">Vue large</button>
   <button id="bReset">Relancer</button>
 </div>
-<script src="engine.js?v=f2a"></script>
-<script src="render2d.js?v=f2a"></script>
-<script src="main.js?v=f2a"></script>
+<script src="engine.js?v=f2b"></script>
+<script src="render2d.js?v=f2b"></script>
+<script src="main.js?v=f2b"></script>
 </body>
 </html>

@@ -34,6 +34,7 @@ function pick(id) {
   try { localStorage.setItem('pista.level', S.levelId); } catch (e) {}
   for (const b of menu.querySelectorAll('[data-lv]')) b.classList.toggle('on', b.dataset.lv === S.levelId);
   menu.classList.remove('on'); started = true;
+  if (!seenHelp && !qs.has('lv')) openHelp();
 }
 for (const b of menu.querySelectorAll('[data-lv]')) {
   b.addEventListener('pointerdown', e => e.stopPropagation()); b.addEventListener('click', () => pick(b.dataset.lv));
@@ -41,6 +42,14 @@ for (const b of menu.querySelectorAll('[data-lv]')) {
 }
 E.setLevel(saved); bLvl.textContent = S.level.name;
 btn('bLvl', () => { started = false; menu.classList.add('on'); });
+// ---------- Aide (commandes) : bouton « ? », ouverte d'office au tout premier lancement ----------
+const help = document.getElementById('help');
+let seenHelp = false; try { seenHelp = !!localStorage.getItem('pista.help'); } catch (e) {}
+function openHelp() { started = false; help.classList.add('on'); }
+btn('bHelp', openHelp);
+btn('bHelpOk', () => { help.classList.remove('on'); try { localStorage.setItem('pista.help', '1'); } catch (e) {} seenHelp = true;
+  if (!menu.classList.contains('on')) started = true; });
+help.addEventListener('pointerdown', e => e.stopPropagation());
 if (qs.has('lv')) pick(qs.get('lv')); else menu.classList.add('on');
 
 // ---------- Gestes : toucher = frappe (au bon moment), glissé ↑ = globo, ↓ = smash (balle haute), ← → = direction / víbora ----------
@@ -73,7 +82,7 @@ let fpsN = 0, fpsT = performance.now();
 async function boot() {
   if (use2d) R = window.RENDER2D;
   else {
-    try { const m = await import('./render3d.min.js?v=f2a'); R = m.default; }
+    try { const m = await import('./render3d.min.js?v=f2b'); R = m.default; }
     catch (err) { console.error(err); R = window.RENDER2D; }
   }
   await R.init(cv);
