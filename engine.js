@@ -48,8 +48,8 @@ const TEAMS = [
 // f : facteur de temps global (appliqué par la boucle) ; win : fenêtre de timing (s de jeu) ; aim : dispersion du joueur ;
 // err / spd : fautes et vitesse de course des adversaires ; kick : part de smashs « por tres » de l'IA
 const LEVELS = {
-  tranquilo: { name: 'Tranquilo', assist: 1, reach: 1.3, f: 0.6, win: 0.3, aim: 0.5, err: 1.8, spd: -0.6, kick: 0.04, slow: 0.8 },
-  normal: { name: 'Normal', assist: 0.75, reach: 1.1, f: 0.8, win: 0.24, aim: 0.75, err: 1.3, spd: -0.3, kick: 0.1, slow: 0.85 },
+  tranquilo: { name: 'Tranquilo', assist: 0.55, reach: 1.3, f: 0.6, win: 0.3, aim: 0.5, err: 1.8, spd: -0.6, kick: 0.04, slow: 0.8 },
+  normal: { name: 'Normal', assist: 0.35, reach: 1.1, f: 0.8, win: 0.24, aim: 0.75, err: 1.3, spd: -0.3, kick: 0.1, slow: 0.85 },
   pro: { name: 'Pro', assist: 0, reach: 0.95, f: 1, win: 0.2, aim: 1, err: 1, spd: 0, kick: 0.2, slow: 1 }
 };
 
@@ -213,6 +213,7 @@ function simPath() {
 function bestFor(p) {
   if (PATH.fault || !PATH.length || p.team === S.lastTeam) return null;
   const [plx, ply] = toL(p, p.x, p.y), nearNet = ply > -5.8, k = p.k;
+  let late = null;   // après la vitre, on laisse sortir la balle : point collé au mur seulement en dernier recours
   for (const q of PATH) {
     if ((q.y < 0 ? 0 : 1) !== p.team) continue;
     const [lx, ly] = toL(p, q.x, q.y);
@@ -232,9 +233,13 @@ function bestFor(p) {
     sx = clamp(sx, -CW + 0.35, CW - 0.35);
     const sy = clamp(ly - 0.15, -CL + 0.3, type === 'ground' ? -0.8 : -1.3);
     const need = Math.hypot(sx - plx, sy - ply);
-    if (need <= p.vmax * q.t + 0.15) return { x: sx, y: sy, t: q.t, side, type, bz: q.z, bx: q.x, by: q.y };
+    if (need <= p.vmax * q.t + 0.15) {
+      const c = { x: sx, y: sy, t: q.t, side, type, bz: q.z, bx: q.x, by: q.y };
+      if (q.ag && ly < -7.4 && type === 'ground') { if (!late) late = c; continue; }
+      return c;
+    }
   }
-  return null;
+  return late;
 }
 // qui prend la balle dans l'équipe qui reçoit
 function designate() {
@@ -499,7 +504,7 @@ function zoneDist(p) {
   return d < R ? d : -1;
 }
 function startSwing(p, shot) {
-  p.shot = shot; p.dur = shot === 'over' ? 0.4 : 0.32; p.swing = 0; p.swingHit = false;
+  p.shot = shot; p.dur = (shot === 'over' ? 0.4 : 0.32) * (p.human && !S.auto && shot !== 'srv' ? S.level.f : 1); p.swing = 0; p.swingHit = false;
   if (shot === 'over') p.ovk = p.human && !S.auto ? (p.intent === 'smash' ? 'smash' : p.intent === 'dir' ? 'vibora' : p.intent === 'globo' ? 'globo' : 'bandeja') : overKind(p);
 }
 const CONTACT = { fh: 0.5, bh: 0.5, over: 0.6, srv: 0.55 };
@@ -509,7 +514,7 @@ function press(nx) {            // doigt posé ; nx : position horizontale, 0 (g
   const p = S.pl; if (S.auto) return;
   p.aim = clamp((nx - 0.5) * 9, -4, 4); p.intent = 'drive';
   if (S.phase === 'serve' && S.serve.server === p) { if (S.serve.stage === 'hold') toss(); return; }
-  if (p.swing < 0) startSwing(p, p === S.des && p.tgt && p.tgt.type === 'over' ? 'over' : (p.side > 0 ? 'fh' : 'bh'));
+  if (p.swing < 0 || (!p.swingHit && p.shot !== 'srv' && p.swing > 0.06 * S.level.f)) startSwing(p, p === S.des && p.tgt && p.tgt.type === 'over' ? 'over' : (p.side > 0 ? 'fh' : 'bh'));
 }
 function gesture(kind, dxN) {   // glissé : 'globo' (↑), 'smash' (↓) ou 'dir' (← →) ; dxN : déplacement horizontal / largeur d'écran
   const p = S.pl; if (S.auto) return;
@@ -595,7 +600,10 @@ function camUpdate(dt) {   // dt < 0 : placement immédiat
   if (CAM.mode === 'classic') { const c = CAMS.classic; Object.assign(CAM, c.cam); CAM.tx = c.tgt.x; CAM.ty = c.tgt.y; CAM.tz = c.tgt.z; return; }
   const c = CAMS.shoulder, pl = S.pl;
   const k = dt < 0 ? 1 : Math.min(1, dt * 4);
-  const tx = clamp(pl.x * 0.5 + c.side * 0.85, -CW + 0.5, CW - 0.5), ty = Math.max(-CL - 3.6, pl.y - c.back);
+  // balle dans notre camp (fond ou vitres latérales) : la caméra glisse vers elle pour qu'on la voie arriver
+  const b = S.ball, w = S.phase === 'live' && (b.y < 0) === (pl.team === 0) && Math.abs(b.y) > 4 ? 0.55 : 0;
+  CAM.w = (CAM.w || 0) + (w - (CAM.w || 0)) * (dt < 0 ? 1 : Math.min(1, dt * 3));
+  const tx = clamp((pl.x * 0.5 + c.side * 0.85) * (1 - CAM.w) + b.x * 0.75 * CAM.w, -CW + 0.5, CW - 0.5), ty = Math.max(-CL - 3.6, pl.y - c.back);
   CAM.x += (tx - CAM.x) * k; CAM.y += (ty - CAM.y) * k; CAM.z = c.up;
   CAM.tx = CAM.x; CAM.ty = CAM.y + c.back + c.ahead; CAM.tz = c.look;
 }

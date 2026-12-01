@@ -23,7 +23,7 @@ try:
     pg.goto('http://localhost:8767/'); pg.wait_for_function('window.__pista', timeout=90000)
     pg.evaluate(f"()=>{{const P=window.__pista;P.paused=true;P.E.seed({SEED});P.draw();}}")
     pg.screenshot(path=f'{OUT}/0_menu.png')
-    pg.click('[data-lv=normal]')
+    pg.click('[data-lv=normal]'); pg.click('#bHelpOk')
     pg.evaluate("()=>{const P=window.__pista;P.paused=true;P.S.auto=true;}")
     def sim(sec): pg.evaluate(f"()=>{{const P=window.__pista;for(let i=0;i<{int(sec*120)};i++)P.update(1/120);}}")
     def shot(name): pg.evaluate("()=>window.__pista.draw()"); pg.screenshot(path=f'{OUT}/{name}.png')
