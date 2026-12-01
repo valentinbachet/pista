@@ -61,7 +61,7 @@ const S = {
   teams: TEAMS.map(t => ({ name: t.name, short: t.short, style: t.style, pts: 0, net: false })),
   players: [],
   lastTeam: -1, lastHitter: null, nb: 0, ag: false, lastGlass: '', crossed: false, ballSide: 0, netTouch: false,
-  serving: false, returnPending: false, serve: null, des: null, rally: 0, pointNo: 0, lastPoint: null,
+  serving: false, returnPending: false, lobEval: null, lobPassed: false, serve: null, des: null, rally: 0, pointNo: 0, lastPoint: null,
   ball: { x: 0, y: -8, z: 1, vx: 0, vy: 0, vz: 0, s: 0, out: false, exitKind: '', py: -8, trail: [] },
   pl: null, stick: { x: 0, y: 0, on: false }, level: LEVELS.normal, levelId: 'normal', marks: [], highBall: false
 };
@@ -212,7 +212,10 @@ function simPath() {
 // meilleur point d'interception pour p (repère local), ou null
 function bestFor(p) {
   if (PATH.fault || !PATH.length || p.team === S.lastTeam) return null;
-  const [plx, ply] = toL(p, p.x, p.y), nearNet = ply > -5.8, k = p.k;
+  const [plx, ply] = toL(p, p.x, p.y), k = p.k;
+  const atNet = S.teams[p.team].net && ply > -5.2;          // seule une paire vraiment au filet volleye
+  const bq = PATH.find(q => q.nb >= 1 && (q.y < 0 ? 0 : 1) === p.team);
+  const deep = !bq || toL(p, bq.x, bq.y)[1] < -7;            // balle qui file vers la vitre du fond
   let late = null;   // après la vitre, on laisse sortir la balle : point collé au mur seulement en dernier recours
   for (const q of PATH) {
     if ((q.y < 0 ? 0 : 1) !== p.team) continue;
@@ -223,8 +226,8 @@ function bestFor(p) {
     if (q.nb === 1 && q.z > 0.25 && q.z < (q.ag ? 1.85 : 1.55) && (q.vz < 0 || q.ag) && (ly > -8.9 || (q.ag && ly > -9.4))) type = 'ground';
     else if (q.nb === 1 && overZ && ly > -8.6 && ly < -2) type = 'over';                 // remate après le rebond
     else if (q.nb === 0 && !S.returnPending) {
-      if (overZ && ly > -7.8) type = 'over';
-      else if (nearNet && q.z > 0.4 && q.z < 1.6 && ly > -6.5 && ly < -1.1) type = 'volley';
+      if (overZ && ly > (S.lobPassed ? -6.2 : -7.8)) type = 'over';   // globo bien passé : on se replie, pas de bandeja en reculant
+      else if (atNet && q.z > 0.4 && q.z < 1.6 && ly > -6.5 && ly < -1.1 && (!deep || ly > ply - 0.8)) type = 'volley';
     }
     if (!type) continue;
     let side, sx;
@@ -240,6 +243,22 @@ function bestFor(p) {
     }
   }
   return late;
+}
+// Après un globo : il passe (rebond au-delà de ~7 m du filet, ou adversaires obligés de reculer pour le prendre de volée)
+// → l'équipe qui a lobé monte, les adversaires se replient ; globo court → chacun garde sa place (smash à venir).
+function lobCheck() {
+  const L = S.lobEval;
+  if (!L || S.phase !== 'live' || S.t < L.t || S.lastTeam !== L.team) { if (L && S.phase !== 'live') S.lobEval = null; return; }
+  S.lobEval = null;
+  const D = 1 - L.team, def = S.players.filter(o => o.team === D);
+  if (PATH.fault) return;                            // globo dehors : personne ne bouge
+  const bq = PATH.find(q => q.nb >= 1);
+  const depth = bq ? Math.abs(bq.y) : CL;            // pas de rebond prévu dans la fenêtre : globo très long
+  let canSmash = false;                              // un défenseur peut-il le prendre en l'air sans reculer derrière 6 m ?
+  for (const p of def) { const c = bestFor(p); if (c && c.type === 'over' && c.t > 0 && toL(p, c.bx, c.by)[1] > -6.2) canSmash = true; }
+  const passed = depth > 7.8 || (depth > 6.6 && !canSmash);
+  if (passed) { S.teams[L.team].net = true; S.teams[D].net = false; S.lobPassed = true; log('lob', 'passe'); }
+  else { S.teams[L.team].net = false; log('lob', 'court'); }
 }
 // qui prend la balle dans l'équipe qui reçoit
 function designate() {
@@ -272,8 +291,15 @@ function formation(p) {
   const tm = S.teams[p.team], [blx] = toL(p, S.ball.x, S.ball.y);
   const y = tm.net ? -2.9 : -8.1;
   let x = p.home * 2.4 + clamp(blx, -4, 4) * 0.3;
+  const mate = S.players.find(o => o.team === p.team && o !== p);
+  const mateBusy = S.des === mate || (mate.human && mate.manual && !S.auto);
   if (S.des && S.des.team === p.team && S.des !== p) x = p.home * 1.5 + clamp(blx, -4, 4) * 0.2;   // le partenaire frappe : on couvre le centre
-  return [x, y];
+  if (mateBusy) {                       // jamais l'un sur l'autre : 2,4 m d'écart avec le partenaire et avec son point de frappe
+    const xs = [toL(p, mate.x, mate.y)[0]]; if (S.des === mate && mate.tgt) xs.push(mate.tgt.x);
+    const lo = Math.min(...xs) - 2.4, hi = Math.max(...xs) + 2.4;
+    if (x > lo && x < hi) x = (x - lo < hi - x && lo > -4.3) || hi > 4.3 ? lo : hi;
+  }
+  return [clamp(x, -4.3, 4.3), y];
 }
 function movePlayer(p, dt) {
   let tl, fast = false, wx = null, wy = null;
@@ -290,7 +316,7 @@ function movePlayer(p, dt) {
   else {
     const [tx, ty] = toL(p, tl[0], tl[1]);
     const dx = tx - p.x, dy = ty - p.y, d = Math.hypot(dx, dy);
-    const vmax = fast ? p.vmax * (human ? S.level.assist : 1) : Math.min(p.vmax, 4.2);
+    const vmax = fast ? p.vmax * (human ? S.level.assist : 1) : d > 1.5 ? p.vmax * 0.9 : Math.min(p.vmax, 4.2);   // montée / repli : on court vraiment
     const want = d > 0.02 ? Math.min(vmax, d * 6) : 0;
     ax = (d > 0 ? dx / d * want : 0) - p.vx; ay = (d > 0 ? dy / d * want : 0) - p.vy;
   }
@@ -372,7 +398,7 @@ function setupServe() {
   const [sx] = toL(sv.server, sv.side * 2.2, 0);
   sv.boxSign = -Math.sign(sx);
   for (const p of S.players) p.manual = false;
-  S.phase = 'serve'; S.lastTeam = -1; S.nb = 0; S.des = null; S.rally = 0;
+  S.phase = 'serve'; S.lastTeam = -1; S.nb = 0; S.des = null; S.rally = 0; S.lobEval = null; S.lobPassed = false;
   S.teams[sv.team].net = true; S.teams[1 - sv.team].net = false;
   UI.hint(sv.server.human && !S.auto ? 'Touchez pour servir · le doigt vise le carré' : '');
   UI.hud();
@@ -418,10 +444,13 @@ function decideShot(p, q) {
     else type = S.nb === 0 ? 'volley' : bajada ? 'bajada' : 'drive';
   } else {
     const r = rnd();
-    if (over) { type = p.ovk || overKind(p); if (type === 'smash' && ly > -4.4 && rnd() < (p.team ? S.level.kick : 0.2)) kick = true; }
-    else if (S.nb === 0) type = oppNet ? (r < 0.24 ? 'lobv' : r < 0.6 ? 'block' : 'volley') : 'volley';
+    if (over) { type = p.ovk || overKind(p); if (type === 'globo') type = 'lob'; if (type === 'smash' && ly > -4.4 && rnd() < (p.team ? S.level.kick : 0.2)) kick = true; }
+    // au filet : volée dans les pieds face à une paire au filet, en profondeur face à une paire au fond
+    else if (S.nb === 0) type = oppNet ? (r < 0.08 ? 'lobv' : r < 0.68 ? 'block' : 'volley') : (r < 0.25 ? 'block' : 'volley');
     else if (bajada && r < 0.6) type = 'bajada';
-    else if (oppNet) type = r < st.lob ? 'lob' : r < st.lob + st.chiquita ? 'chiquita' : 'drive';
+    // au fond face à une paire au filet : globo surtout, chiquita, ou balle basse au centre
+    else if (oppNet && ly < -5.5) type = r < st.lob ? 'lob' : r < st.lob + st.chiquita ? 'chiquita' : 'low';
+    else if (oppNet) type = r < 0.25 ? 'chiquita' : r < 0.4 ? 'lob' : 'block';
     else type = r < 0.2 ? 'lob' : r < 0.32 ? 'chiquita' : 'drive';
   }
   // cible latérale (repère local, camp adverse y > 0)
@@ -435,9 +464,13 @@ function decideShot(p, q) {
   switch (type) {
     case 'drive': ty = rr(6.2, 8.8); o = { speed: 16 + 6 * q, spin: 0.3, clear: 0.25 + (1 - q) * 0.3 }; break;
     case 'volley': ty = oppNet ? rr(4.5, 7) : rr(6.5, 8.8); o = { speed: 14 + 6 * q, spin: 0.1, clear: 0.2 }; break;
-    case 'block': type = 'volley'; ty = rr(2.8, 4.8); o = { speed: 11 + 3 * q, spin: -0.15, clear: 0.12 }; break;   // volée basse dans les pieds
-    case 'lobv': type = 'lob'; ty = rr(7.8, 9.0); o = { apex: rr(4.8, 5.8), spin: 0.1 }; break;                   // globo de volée
-    case 'lob': ty = rr(7.9, 9.2); o = { apex: rr(5.6, 7.0), spin: 0.15 }; break;
+    case 'low': type = 'drive'; if (!human) { const opp = S.players.filter(o => o.team !== p.team).map(o => toL(p, o.x, o.y)[0]); tx = (opp[0] + opp[1]) / 2 + rr(-0.6, 0.6); }
+      ty = rr(5, 6.8); o = { speed: 12 + 4 * q, spin: 0.35, clear: 0.12 }; break;            // balle basse au centre, entre les deux
+    case 'block': if (S.nb >= 1) { type = 'drive'; ty = rr(3.2, 5); o = { speed: 12 + 3 * q, spin: 0.2, clear: 0.14 }; break; }
+      type = 'volley'; ty = rr(2.8, 4.8); o = { speed: 11 + 3 * q, spin: -0.15, clear: 0.12 }; break;   // volée basse dans les pieds
+    case 'lobv': type = 'lob'; ty = rr(6.6, 8.2) + q * 0.8; o = { apex: rr(4.8, 5.8), spin: 0.1 }; break;          // globo de volée
+    case 'lob': { const lq = human ? q : q * (0.75 + 0.25 * p.skill) * (b.z < 0.5 || Math.hypot(b.vx, b.vy) > 16 ? 0.8 : 1);
+      ty = 6.1 + lq * 2.6 + rr(0, 0.7); o = { apex: rr(5.2, 6.2) + lq, spin: 0.15 }; break; }       // globo mal frappé = court
     case 'chiquita': ty = rr(2.4, 4.4); o = { speed: 9 + 2 * q, spin: -0.2, clear: 0.12 }; break;
     case 'bandeja': ty = rr(7.2, 9.2); o = { speed: 14 + 3 * q, spin: -0.3, clear: 0.4 }; break;
     case 'vibora': tx = (tx >= 0 ? 1 : -1) * rr(3, 4.3); ty = rr(7.4, 9.2); o = { speed: 18 + 3 * q, spin: -0.4, clear: 0.3 }; break;
@@ -461,7 +494,9 @@ function decideShot(p, q) {
 }
 function overKind(p) {   // IA : coup haut choisi dès le début du geste (pour l'animation)
   const st = S.teams[p.team].style, [, ly] = toL(p, p.x, p.y), r = rnd();
-  return ly > -5.5 && r < st.smash ? 'smash' : r < st.smash + st.vibora ? 'vibora' : 'bandeja';
+  if (ly > -4.6) return r < st.smash * 1.4 ? 'smash' : r < st.smash * 1.4 + st.vibora * 0.6 ? 'vibora' : 'bandeja';   // globo court
+  if (ly > -6.8) return r < 0.08 ? 'smash' : r < 0.08 + st.vibora ? 'vibora' : 'bandeja';                          // globo moyen : on garde le filet
+  return r < 0.85 ? 'bandeja' : 'globo';                                                                            // en reculant : bandeja de sécurité
 }
 
 function doHit(p, q) {
@@ -474,7 +509,8 @@ function doHit(p, q) {
   if (p.shot === 'over') p.ovk = sh.type === 'lob' ? 'bandeja' : sh.type;   // l'animation suit le coup réellement joué
   // après le coup : montée au filet ou repli
   const tm = S.teams[p.team], [, ly] = toL(p, p.x, p.y);
-  if (sh.type === 'lob') { tm.net = true; S.teams[1 - p.team].net = false; }
+  S.lobPassed = false; S.lobEval = null;
+  if (sh.type === 'lob') S.lobEval = { team: p.team, t: S.t + 0.3 };   // on regarde d'abord si le globo passe
   else if (['volley', 'smash', 'bandeja', 'vibora'].includes(sh.type) || ly > -6) tm.net = true;
   else if (ly < -7.2 && S.teams[1 - p.team].net) tm.net = sh.type === 'chiquita' && rnd() < 0.6;
   S.lastTeam = p.team; S.lastHitter = p; S.nb = 0; S.ag = false; S.crossed = false; S.netTouch = false;
@@ -498,6 +534,7 @@ function zoneDist(p) {
   const [, lvy] = toL(p, b.vx, b.vy), [, bly] = toL(p, b.x, b.y);
   if (!(lvy < 0.5 || S.ag)) return -1;
   if (S.nb === 1 && !S.ag && bly < -8.9) return -1;      // on laisse venir la vitre
+  if ((!p.human || S.auto) && S.nb === 0 && !(p.tgt && p.tgt.type !== 'ground')) return -1;   // l'IA ne volleye que ce qu'elle a choisi de volleyer
   const over = p.shot === 'over';
   if (over ? (b.z < 1.55 || b.z > 3.1) : (b.z < 0.12 || b.z > 1.95)) return -1;
   const [cx, cy] = contactPt(p), d = Math.hypot(b.x - cx, b.y - cy), R = p.human && !S.auto ? S.level.reach : 0.9;
@@ -561,7 +598,12 @@ function update(dt) {
     if (S.phase === 'live' && (Math.abs(b.x) > CW + 4 || Math.abs(b.y) > CL + 4 || b.z < -1)) onEvent('out', 'over');
   }
 
-  if ((predT -= dt) <= 0) { predT = 0.08; simPath(); designate(); }
+  if ((predT -= dt) <= 0) { predT = 0.08; simPath(); lobCheck(); designate(); }
+  const pl0 = S.pl;
+  if (S.phase === 'live' && pl0.manual && !S.auto) {   // au joystick, Valentin décide : Agathe monte et descend avec lui
+    const [, ly] = toL(pl0, pl0.x, pl0.y), tm = S.teams[pl0.team];
+    if (ly > -4.6) tm.net = true; else if (ly < -6.8) tm.net = false;
+  }
   const pl = S.pl, hb = !S.auto && S.phase === 'live' && S.des === pl && pl.tgt && pl.tgt.type === 'over' && !(pl.swing >= 0 && pl.swingHit);
   if (hb !== S.highBall) { S.highBall = hb; if (hb) UI.hint('¡Alta! Touchez = bandeja · glissez ← → = víbora · ↓ = smash · ↑ = globo'); else UI.hint(''); }
   for (const p of S.players) movePlayer(p, dt);
