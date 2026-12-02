@@ -8,3 +8,4 @@ Prototype privé. Fichiers servis tels quels (GitHub Pages, racine de `main`).
 - `assets/` : personnages Quaternius (CC0, voir `LICENCE.txt`) peints par `tools/bake_player.py` et `tools/build_glb.mjs`.
 
 Tests (sur une copie) : `python3 tests/match3d.py [3d|2d]`, puis `python3 tests/poses3d.py`.
+Tournoi : `python3 tests/capt_tour.py [dossier]` (tableau, 4 adversaires, défaite, titre) ; équilibrage par tour : `OPP=0..3 STICK=1 node tests/sim.js 400`.

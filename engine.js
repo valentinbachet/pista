@@ -36,13 +36,39 @@ const TEAMS = [
       { name: 'Valentin', h: 1.98, home: -1, model: 'valentin', human: true, skill: 0.88 },   // revés (gauche)
       { name: 'Agathe', h: 1.80, home: 1, model: 'agathe', skill: 0.8 }                       // drive (droite)
     ] },
-  { name: 'Santomé / Barral', short: 'Los Rayos', club: 'Club de barrio',
+  null   // adversaires : OPPS[tour] (setOpponent)
+];
+
+// ---------- Tournoi : 4 paires de plus en plus fortes ----------
+// skill : qualité de frappe ; style.kick : facteur sur les smashs « por tres » du niveau
+const OPPS = [
+  { name: 'Gómez / Ruiz', short: 'Los Abuelos', round: 'Primera ronda',
+    style: { lob: 0.62, chiquita: 0.14, smash: 0.18, vibora: 0.22, err: 0.13, speed: 4.2, kick: 0.3 },
+    players: [
+      { name: 'Paco Gómez', h: 1.74, home: 1, model: 'paco', skill: 0.6 },
+      { name: 'Manolo Ruiz', h: 1.78, home: -1, model: 'manolo', skill: 0.6 }
+    ] },
+  { name: 'Molina / Vidal', short: 'Las Trianeras', round: 'Cuartos de final',
+    style: { lob: 0.5, chiquita: 0.3, smash: 0.28, vibora: 0.38, err: 0.07, speed: 4.8, kick: 0.5 },
+    players: [
+      { name: 'Rocío Molina', h: 1.68, home: 1, model: 'rocio', skill: 0.7 },
+      { name: 'Macarena Vidal', h: 1.72, home: -1, model: 'macarena', skill: 0.7 }
+    ] },
+  { name: 'Santomé / Barral', short: 'Los Rayos', round: 'Semifinal',
     style: { lob: 0.46, chiquita: 0.26, smash: 0.45, vibora: 0.4, err: 0.06, speed: 5.4 },
     players: [
       { name: 'Iker Santomé', h: 1.82, home: 1, model: 'santome', skill: 0.8 },
       { name: 'Nacho Barral', h: 1.87, home: -1, model: 'barral', skill: 0.8 }
+    ] },
+  { name: 'Sacha / Aymeric', short: 'Los Nordistos', round: 'Final',
+    style: { lob: 0.4, chiquita: 0.28, smash: 0.6, vibora: 0.5, err: 0.05, speed: 5.6, kick: 1.5 },
+    players: [
+      { name: 'Sacha', h: 1.83, home: 1, model: 'sacha', skill: 0.85 },
+      { name: 'Aymeric', h: 1.80, home: -1, model: 'aymeric', skill: 0.85 }
     ] }
 ];
+TEAMS[1] = OPPS[2];
+
 
 // ---------- Niveaux (vitesse de jeu) ----------
 // f : facteur de temps global (appliqué par la boucle) ; win : fenêtre de timing (s de jeu) ; aim : dispersion du joueur ;
@@ -64,7 +90,7 @@ const S = {
   serving: false, returnPending: false, lobEval: null, lobPassed: false, serve: null, des: null, rally: 0, pointNo: 0, lastPoint: null,
   match: null,
   ball: { x: 0, y: -8, z: 1, vx: 0, vy: 0, vz: 0, s: 0, out: false, exitKind: '', py: -8, trail: [] },
-  pl: null, stick: { x: 0, y: 0, on: false }, level: LEVELS.normal, levelId: 'normal', marks: [], highBall: false
+  opp: 2, pl: null, stick: { x: 0, y: 0, on: false }, level: LEVELS.normal, levelId: 'normal', marks: [], highBall: false
 };
 const sg = p => p.team ? -1 : 1;
 
@@ -110,6 +136,12 @@ function mkPlayer(def, team, idx) {
 S.players = TEAMS.flatMap((t, ti) => t.players.map((d, i) => mkPlayer(d, ti, i)));
 S.pl = S.players[0];
 for (const p of S.players) { const [x, y] = toL(p, p.home * 2.4, -8); p.x = x; p.y = y; }
+function setOpponent(i) {   // tour du tournoi : paire adverse, style et joueurs de l'équipe 1
+  const o = OPPS[clamp(i | 0, 0, OPPS.length - 1)], t = S.teams[1];
+  TEAMS[1] = o; S.opp = OPPS.indexOf(o); t.name = o.name; t.short = o.short; t.style = o.style;
+  S.players.filter(p => p.team === 1).forEach((p, k) => { const d = o.players[k];
+    Object.assign(p, { name: d.name, model: d.model, skill: d.skill, home: d.home, h: d.h, k: d.h / 1.98, vmax: o.style.speed + S.level.spd }); });
+}
 function setLevel(id) {
   const L = LEVELS[id] || LEVELS.normal; S.level = L; S.levelId = LEVELS[id] ? id : 'normal';
   for (const p of S.players) if (p.team === 1) p.vmax = TEAMS[1].style.speed + L.spd;
@@ -512,7 +544,7 @@ function decideShot(p, q) {
     else type = S.nb === 0 ? 'volley' : bajada ? 'bajada' : 'drive';
   } else {
     const r = rnd();
-    if (over) { type = p.ovk || overKind(p); if (type === 'globo') type = 'lob'; if (type === 'smash' && ly > -4.4 && rnd() < (p.team ? S.level.kick : 0.2)) kick = true; }
+    if (over) { type = p.ovk || overKind(p); if (type === 'globo') type = 'lob'; if (type === 'smash' && ly > -4.4 && rnd() < (p.team ? S.level.kick * (st.kick || 1) : 0.2)) kick = true; }
     // au filet : volée dans les pieds face à une paire au filet, en profondeur face à une paire au fond
     else if (S.nb === 0) type = oppNet ? (r < 0.08 ? 'lobv' : r < 0.68 ? 'block' : 'volley') : (r < 0.25 ? 'block' : 'volley');
     else if (bajada && r < 0.6) type = 'bajada';
@@ -864,7 +896,7 @@ function racketFrame(wr, a, fy = 1) {
 
 window.PISTA = {
   CW, CL, SERV, R, G, BACK_GLASS, BACK_TOP, WALL_H, sideProfile, netH, clamp,
-  S, UI, TEAMS, PATH, ptsLabel, setLine, matchPointFor, LEVELS, setLevel, stick, timeScale, update, simPath, solve, fly, zoneDist, press, gesture, relaunch, toL, sg,
+  S, UI, TEAMS, OPPS, setOpponent, PATH, ptsLabel, setLine, matchPointFor, LEVELS, setLevel, stick, timeScale, update, simPath, solve, fly, zoneDist, press, gesture, relaunch, toL, sg,
   CAM, CAMS, camUpdate, playerPose, skeleton, racketFrame, ik2,
   seed: v => { seed = v >>> 0; },
   v3: { add3, sub3, mul3, dot3, len3, nrm3, crs3, lerp3, rotZ, smooth }

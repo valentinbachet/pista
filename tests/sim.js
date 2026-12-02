@@ -8,7 +8,7 @@ const NPTS = +process.argv[2] || 300, SIG = +(process.argv[3] || 0.12);
 function run(level, seedV) {
   delete require.cache[require.resolve(path.join(__dirname, '../engine.js'))];
   require(path.join(__dirname, '../engine.js'));
-  const E = window.PISTA, S = E.S; E.seed(seedV); E.setLevel(level);
+  const E = window.PISTA, S = E.S; E.seed(seedV); if (process.env.OPP) E.setOpponent(+process.env.OPP); E.setLevel(level);
   let r = 12345 + seedV; const rnd = () => ((r = (r * 1103515245 + 12345) >>> 0) / 4294967296);
   const gauss = () => { let u = 0; for (let i = 0; i < 6; i++) u += rnd(); return (u - 3) * Math.SQRT2; };
   const pl = S.pl, ST = 1 / 120;

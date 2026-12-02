@@ -18,25 +18,93 @@ E.UI.hud = () => {
   const tag = m.over ? 'Final' : m.tb ? 'Tie-break' : m.pts[0] === 3 && m.pts[1] === 3 ? 'Punto de oro' : '';
   tagEl.textContent = tag; tagEl.classList.toggle('on', !!tag);
 };
-document.getElementById('opp').textContent = S.teams[1].short;
-document.getElementById('sub').textContent = '1 set · vs ' + S.teams[1].short;
+// ---------- Tournoi (4 tours), progression mémorisée : pista.tour ----------
+// T.r : tour en cours (0-3) ; T.res[i] : résultat gagné {s, lv} ; T.lost[i] : matchs perdus ; T.champ : tournois gagnés
+const TOUR = 'pista.tour';
+let T = null;
+try { T = JSON.parse(localStorage.getItem(TOUR)); } catch (e) {}
+if (!T || typeof T.r !== 'number') T = { r: 0, res: [], lost: [0, 0, 0, 0], champ: 0, done: false };
+if (qs.has('tour')) T.r = Math.max(0, Math.min(3, +qs.get('tour') || 0));
+const saveT = () => { try { localStorage.setItem(TOUR, JSON.stringify(T)); } catch (e) {} };
+E.setOpponent(T.r);
+function oppLabels() {
+  document.getElementById('opp').textContent = S.teams[1].short;
+  document.getElementById('sub').textContent = E.OPPS[S.opp].round;
+}
+oppLabels();
 // Bandeaux (jeu, changement de côté, punto de oro, balle de match) — durée en secondes réelles
 const banEl = document.getElementById('banner'); let banT = 0;
 E.UI.banner = (t, sub, d) => { banEl.querySelector('b').textContent = t; banEl.querySelector('span').textContent = sub || ''; banEl.classList.add('on'); banT = d || 1.8; };
+// nouveau match (revancha, tour suivant, relancer) : on efface bandeaux et messages du match précédent
+const relaunch0 = E.relaunch;
+E.relaunch = () => { banT = 0; banEl.classList.remove('on'); toastT = 0; toastEl.classList.remove('on'); relaunch0(); };
 // Fin de match
 const fin = document.getElementById('fin');
 fin.addEventListener('pointerdown', e => e.stopPropagation());
 E.UI.over = team => {
   if (team < 0) { fin.classList.remove('on'); return; }
-  const m = S.match, w = m.won;
-  document.getElementById('finT').textContent = team === 0 ? '¡Partido!' : 'Partido perdido';
-  document.getElementById('finW').textContent = team === 0 ? 'Valentin & Agathe ganan' : S.teams[1].short + ' ganan';
+  const m = S.match, w = m.won, last = T.r === 3;
+  if (team === 0) { T.res[T.r] = { s: E.setLine(), lv: S.levelId, auto: S.auto }; if (last && !T.done) { T.done = true; T.champ++; } }
+  else T.lost[T.r] = (T.lost[T.r] || 0) + 1;
+  saveT();
+  document.getElementById('finT').textContent = team === 0 ? (last ? '¡Campeones!' : '¡Partido!') : 'Partido perdido';
+  document.getElementById('finW').textContent = (team === 0 ? 'Valentin & Agathe ganan' : S.teams[1].short + ' ganan') + ' · ' + E.OPPS[S.opp].round;
   document.getElementById('finR').innerHTML = m.games[0] + ' – ' + m.games[1] + (m.tbScore ? ' <small>(' + m.tbScore[0] + '-' + m.tbScore[1] + ')</small>' : '');
   document.getElementById('finS').textContent = 'Puntos ganados ' + w[0] + ' – ' + w[1] + ' · ' + S.level.name;
+  bFinR.textContent = team === 0 ? (last ? 'Cuadro' : 'Siguiente ronda') : 'Revancha';
+  finWon = team === 0;
   fin.classList.add('on');
 };
-btn('bFinR', () => E.relaunch());
+let finWon = false;
+const bFinR = btn('bFinR', () => {
+  fin.classList.remove('on');
+  if (!finWon) return E.relaunch();
+  if (T.r < 3) nextRound(); else openCuadro();
+});
 btn('bFinX', () => fin.classList.remove('on'));
+// passage au tour suivant : nouveaux adversaires (moteur + modèles 3D), match neuf, tableau affiché
+let swapping = false;
+async function nextRound(r) {
+  if (swapping) return; swapping = true;
+  T.r = r === undefined ? Math.min(3, T.r + 1) : r; saveT();
+  E.setOpponent(T.r); E.setLevel(S.levelId); oppLabels();
+  if (R && R.swapOpponents) await R.swapOpponents();
+  E.relaunch(); swapping = false;
+  openCuadro();
+}
+// ---------- Tableau du tournoi ----------
+const cuadro = document.getElementById('cuadro');
+let resetArm = false;
+cuadro.addEventListener('pointerdown', e => e.stopPropagation());
+function openCuadro() {
+  started = false;
+  const champ = T.done && T.r === 3 && T.res[3];
+  document.getElementById('cuT').textContent = champ ? '¡Campeones!' : 'Torneo de la Feria';
+  document.getElementById('cuL').innerHTML = E.OPPS.map((o, i) => {
+    const won = T.res[i] && (i < T.r || champ), now = i === T.r && !champ;
+    const rs = won ? '✓ ' + T.res[i].s : now ? 'Ahora' : '';
+    return `<li class="${won ? 'won' : now ? 'now' : 'next'}"><span class="rd">${o.round}</span>` +
+      `<span class="op">${o.short}<small>${o.players.map(p => p.name).join(' · ')}</small></span><span class="rs">${rs}</span></li>`;
+  }).join('');
+  const lost = T.lost[T.r] || 0;
+  document.getElementById('cuS').textContent = champ ? 'Valentin & Agathe, campeones de la Feria'
+    : lost ? lost + (lost > 1 ? ' derrotas' : ' derrota') + ' en este partido · ¡otra vez!' : 'Ganad los 4 partidos para levantar la copa';
+  bCuGo.textContent = champ ? 'Nuevo torneo' : '¡A jugar!';
+  bCuReset.textContent = 'Reiniciar'; bCuReset.classList.remove('warn'); resetArm = false;
+  bCuReset.style.visibility = champ || (T.r === 0 && !T.res[0]) ? 'hidden' : '';
+  cuadro.classList.add('on');
+}
+function closeCuadro() { cuadro.classList.remove('on'); if (!menu.classList.contains('on') && !help.classList.contains('on')) started = true; }
+function newTour() { T = { r: 0, res: [], lost: [0, 0, 0, 0], champ: T.champ, done: false }; saveT(); }
+const bCuGo = btn('bCuGo', () => {
+  if (T.done && T.r === 3 && T.res[3]) { newTour(); nextRound(0); return; }
+  closeCuadro();
+});
+const bCuReset = btn('bCuReset', () => {   // deux touches pour confirmer (pas de boîte de dialogue)
+  if (!resetArm) { resetArm = true; bCuReset.textContent = '¿Seguro?'; bCuReset.classList.add('warn'); return; }
+  newTour(); nextRound(0);
+});
+btn('bTour', openCuadro);
 const hintEl = document.getElementById('hint'), HINT0 = hintEl.textContent;
 E.UI.hint = msg => { hintEl.textContent = msg || HINT0; hintEl.style.opacity = msg || S.pointNo < 4 ? '' : '0'; };
 
@@ -52,14 +120,15 @@ btn('bReset', () => E.relaunch());
 
 // ---------- Niveau (vitesse de jeu), mémorisé ----------
 const menu = document.getElementById('menu'), bLvl = document.getElementById('bLvl');
-let started = false, saved = 'normal';
+let started = false, saved = 'normal', cuadroPending = false;
 try { saved = localStorage.getItem('pista.level') || 'normal'; } catch (e) {}
 function pick(id) {
   E.setLevel(id); bLvl.textContent = S.level.name;
   try { localStorage.setItem('pista.level', S.levelId); } catch (e) {}
   for (const b of menu.querySelectorAll('[data-lv]')) b.classList.toggle('on', b.dataset.lv === S.levelId);
   menu.classList.remove('on'); started = true;
-  if (!seenHelp && !qs.has('lv')) openHelp();
+  if (!seenHelp && !qs.has('lv')) { cuadroPending = true; openHelp(); }
+  else if (!qs.has('lv')) openCuadro();
 }
 for (const b of menu.querySelectorAll('[data-lv]')) {
   b.addEventListener('pointerdown', e => e.stopPropagation()); b.addEventListener('click', () => pick(b.dataset.lv));
@@ -73,7 +142,8 @@ let seenHelp = false; try { seenHelp = !!localStorage.getItem('pista.help'); } c
 function openHelp() { started = false; help.classList.add('on'); }
 btn('bHelp', openHelp);
 btn('bHelpOk', () => { help.classList.remove('on'); try { localStorage.setItem('pista.help', '1'); } catch (e) {} seenHelp = true;
-  if (!menu.classList.contains('on')) started = true; });
+  if (cuadroPending) { cuadroPending = false; openCuadro(); }
+  else if (!menu.classList.contains('on') && !cuadro.classList.contains('on')) started = true; });
 help.addEventListener('pointerdown', e => e.stopPropagation());
 if (qs.has('lv')) pick(qs.get('lv')); else menu.classList.add('on');
 
@@ -127,7 +197,7 @@ let fpsN = 0, fpsT = performance.now();
 async function boot() {
   if (use2d) R = window.RENDER2D;
   else {
-    try { const m = await import('./render3d.min.js?v=f3a'); R = m.default; }
+    try { const m = await import('./render3d.min.js?v=f4a'); R = m.default; }
     catch (err) { console.error(err); R = window.RENDER2D; }
   }
   await R.init(cv);

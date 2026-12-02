@@ -402,8 +402,14 @@ function buildRacket(color) {
 const LOOKS = {
   valentin: { glb: 'valentin', frame: 0xe8573d, H: 1.81 },
   agathe: { glb: 'agathe', frame: 0x2aa7a0, H: 1.767, tail: 0x5a3b26 },
+  paco: { glb: 'valentin', tex: 'assets/paco.jpg', frame: 0xc9a227, H: 1.81 },
+  manolo: { glb: 'valentin', tex: 'assets/manolo.jpg', frame: 0x8a8f98, H: 1.81 },
+  rocio: { glb: 'agathe', tex: 'assets/rocio.jpg', frame: 0xf06ba8, H: 1.767, tail: 0x2b1a12 },
+  macarena: { glb: 'agathe', tex: 'assets/macarena.jpg', frame: 0xffffff, H: 1.767, tail: 0x141012 },
   santome: { glb: 'valentin', tex: 'assets/santome.jpg', frame: 0xf2c230, H: 1.81 },
-  barral: { glb: 'valentin', tex: 'assets/barral.jpg', frame: 0x2d6fd6, H: 1.81 }
+  barral: { glb: 'valentin', tex: 'assets/barral.jpg', frame: 0x2d6fd6, H: 1.81 },
+  sacha: { glb: 'valentin', tex: 'assets/sacha.jpg', frame: 0xd7263d, H: 1.81 },
+  aymeric: { glb: 'valentin', tex: 'assets/aymeric.jpg', frame: 0x1fb7d4, H: 1.81 }
 };
 const PL = [];   // une instance par joueur du moteur (même ordre que S.players)
 let playersReady = false;
@@ -411,22 +417,38 @@ const CHILD = { pelvis: 'spine_01', spine_01: 'spine_02', spine_02: 'spine_03', 
   upperarm_r: 'lowerarm_r', lowerarm_r: 'hand_r', hand_r: 'middle_01_r', upperarm_l: 'lowerarm_l', lowerarm_l: 'hand_l', hand_l: 'middle_01_l',
   thigh_r: 'calf_r', calf_r: 'foot_r', foot_r: 'ball_r', thigh_l: 'calf_l', calf_l: 'foot_l', foot_l: 'ball_l' };
 
-async function loadPlayers() {
+const GLB = {}, TEX = {}, USED = {};   // caches : modèles, textures, scène d'origine déjà utilisée
+async function loadAssets(list) {
   const T = THREE, loader = new GLTFLoader(), texLoader = new T.TextureLoader();
-  const need = [...new Set(S.players.map(p => (LOOKS[p.model] || LOOKS.valentin).glb))];
-  const glbs = {};
-  await Promise.all(need.map(async n => { glbs[n] = await loader.loadAsync(`assets/${n}.glb`); }));
-  const texs = {};
-  await Promise.all(S.players.map(async p => { const L = LOOKS[p.model]; if (L && L.tex && !texs[L.tex]) {
-    const t = await texLoader.loadAsync(L.tex); t.flipY = false; t.colorSpace = T.SRGBColorSpace; t.anisotropy = 4; texs[L.tex] = t; } }));
-  const used = {};
-  for (const p of S.players) {
-    const L = LOOKS[p.model] || LOOKS.valentin, src = glbs[L.glb];
-    const root = used[L.glb] ? cloneSkinned(src.scene) : src.scene; used[L.glb] = true;
-    root.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false;
-      if (o.material) { o.material = o.material.clone(); o.material.roughness = 0.75; o.material.metalness = 0;
-        if (L.tex && o.material.map && o.material.map.image && o.material.map.image.width >= 512) o.material.map = texs[L.tex]; } } });
-    PL.push(makeInstance(root, p, L));
+  const looks = list.map(p => LOOKS[p.model] || LOOKS.valentin);
+  await Promise.all([...new Set(looks.map(L => L.glb))].filter(n => !GLB[n]).map(async n => { GLB[n] = await loader.loadAsync(`assets/${n}.glb`); }));
+  await Promise.all([...new Set(looks.filter(L => L.tex).map(L => L.tex))].filter(t => !TEX[t]).map(async u => {
+    const t = await texLoader.loadAsync(u); t.flipY = false; t.colorSpace = T.SRGBColorSpace; t.anisotropy = 4; TEX[u] = t; }));
+}
+function instance(p) {
+  const L = LOOKS[p.model] || LOOKS.valentin, src = GLB[L.glb];
+  const root = USED[L.glb] ? cloneSkinned(src.scene) : src.scene; USED[L.glb] = true;
+  root.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false;
+    if (o.material) { o.material = o.material.clone(); o.material.roughness = 0.75; o.material.metalness = 0;
+      if (L.tex && o.material.map && o.material.map.image && o.material.map.image.width >= 512) o.material.map = TEX[L.tex]; } } });
+  return makeInstance(root, p, L);
+}
+async function loadPlayers() {
+  await loadAssets(S.players);
+  for (const p of S.players) PL.push(instance(p));
+  playersReady = true;
+}
+// changement d'adversaires (tour suivant du tournoi) : on remplace les instances de l'équipe 1
+async function swapOpponents() {
+  const opp = S.players.filter(p => p.team === 1);
+  await loadAssets(opp);
+  playersReady = false;
+  for (let i = 0; i < PL.length; i++) {
+    const P = PL[i]; if (P.pl.team !== 1) continue;
+    scene.remove(P.root, P.racket);
+    P.root.traverse(o => { if (o.isMesh && o.material) o.material.dispose(); });
+    P.racket.traverse(o => { if (o.isMesh) [].concat(o.material).forEach(m => { if (m !== RK.gripMat && m !== RK.darkMat) m.dispose(); }); });
+    PL[i] = instance(P.pl);
   }
   playersReady = true;
 }
@@ -623,4 +645,4 @@ function project(x, y, z) {   // pour les tests : point monde → pixels écran
 }
 function draw() { syncCamera(); updateBall(); updateMarkers(performance.now()); updatePlayers(); renderer.render(scene, camera); }
 const info = () => `${renderer.info.render.calls} appels · ${(renderer.info.render.triangles / 1000).toFixed(0)}k tri · ×${DPR}`;
-export default { init, frame, applyCam, resize, draw, P: project, info, players: () => PL, canvas: () => cv, three: () => ({ renderer, scene, camera }) };
+export default { init, swapOpponents, frame, applyCam, resize, draw, P: project, info, players: () => PL, canvas: () => cv, three: () => ({ renderer, scene, camera }) };
