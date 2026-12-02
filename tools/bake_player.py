@@ -1,13 +1,14 @@
 """Peint une tenue de padel dans la texture d'un Superhero (Quaternius, CC0) : maillot flocqué au dos (nom + numéro),
 short, chaussettes et chaussures blanches, cheveux. Même ourlet pour tous : au-dessus des fessiers derrière, dos droit.
 usage : python3 bake_player.py dump.json texture.png sortie.jpg [--mesh NOM] [--scale s] [--shirt #hex] [--shorts #hex]
-        [--hair #hex] [--name NOM] [--num 7]
+        [--hair #hex] [--beard #hex] [--beard-a 0.8] [--name NOM] [--num 7]
 --scale : hauteur du modèle / 1,81 (Superhero_Male) ; les seuils de hauteur et de profondeur suivent."""
 import json, sys, argparse, numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 ap = argparse.ArgumentParser(); ap.add_argument('dump'); ap.add_argument('tex'); ap.add_argument('out')
 ap.add_argument('--mesh', default='Sphere.005_Retopology.004'); ap.add_argument('--scale', type=float, default=1.0)
 ap.add_argument('--shirt', default='#2db36e'); ap.add_argument('--shorts', default='#1b2335'); ap.add_argument('--hair', default='#3b2a1f')
+ap.add_argument('--beard', default=''); ap.add_argument('--beard-a', type=float, default=0.8)
 ap.add_argument('--name', default='VALENTIN'); ap.add_argument('--num', default='7')
 ARG = ap.parse_args(); dump, tex_in, out = ARG.dump, ARG.tex, ARG.out
 hx = lambda h: tuple(int(h.lstrip('#')[i:i + 2], 16) for i in (0, 2, 4))
@@ -27,6 +28,9 @@ def classify(px, py, pz, j):
     ax = abs(px)
     if j == 'Head' or (j == 'neck_01' and py > 1.6):
         ear = ax > 0.078 and py < 1.745 and pz > -0.06
+        if ARG.beard and not ear and py < 1.665 - 0.55 * max(0.0, pz - 0.02) and (pz > 0.0 or (ax > 0.06 and pz > -0.03)) and not (ax < 0.026 and 1.597 < py < 1.627 and pz > 0.075) \
+           and not (py > 1.635 and pz > 0.06 and ax < 0.045):
+            return 'beard'   # barbe : mâchoire, menton, favoris (lèvres et nez exclus)
         if not ear and ((py > 1.745 and pz < 0.07) or (py > 1.655 and pz < -0.035) or (py > 1.705 and pz < 0.0)): return 'hair'
         return 'skin'
     h = hem(pz)
@@ -46,7 +50,7 @@ lum = np.asarray(src.convert('L').filter(ImageFilter.GaussianBlur(5))).astype(np
 rng = np.random.default_rng(7)
 noise = np.asarray(Image.fromarray((rng.random((Hd, Wd)) * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(0.7))).astype(np.float32)[..., None] / 255
 COL = {'shirt': hx(ARG.shirt), 'shorts': hx(ARG.shorts), 'sock': (0xf2, 0xf2, 0xee), 'shoe': (0xf4, 0xf4, 0xf1),
-       'sole': (0x30, 0x34, 0x3c), 'hair': hx(ARG.hair), 'belt': (0x10, 0x15, 0x22), 'belt_line': (0x9a, 0xa1, 0xab)}
+       'sole': (0x30, 0x34, 0x3c), 'hair': hx(ARG.hair), 'beard': hx(ARG.beard) if ARG.beard else (0, 0, 0), 'belt': (0x10, 0x15, 0x22), 'belt_line': (0x9a, 0xa1, 0xab)}
 masks = {k: np.zeros((Hd, Wd), np.float32) for k in COL}
 # flocage : dessiné dans un plan vu de dos (1 px = 1 mm, x de -0,17 à 0,17 m, y de 1,10 à 1,50 m), puis reporté
 # sur chaque texel du dos d'après sa position 3D (indépendant du découpage UV, qui diffère d'un modèle à l'autre)
@@ -89,7 +93,8 @@ img = base.copy()
 for k, m in masks.items():
     a = np.asarray(Image.fromarray((m * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(0.7))).astype(np.float32)[..., None] / 255
     c = np.array(COL[k], np.float32) / 255
-    if k == 'hair':   # mèches : bruit étiré
+    if k == 'beard': a = np.asarray(Image.fromarray((m * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(2.5))).astype(np.float32)[..., None] / 255 * ARG.beard_a   # barbe courte : la peau transparaît
+    if k == 'hair' or k == 'beard':   # mèches : bruit étiré
         st = np.asarray(Image.fromarray((rng.random((Hd // 8, Wd)) * 255).astype(np.uint8)).resize((Wd, Hd), Image.BILINEAR)).astype(np.float32)[..., None] / 255
         cl = c * (0.7 + 0.6 * st) * (0.85 + 0.3 * noise)
     elif k == 'shirt':   # tissu : on atténue le relief musculaire peint dans la texture d'origine

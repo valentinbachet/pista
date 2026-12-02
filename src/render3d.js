@@ -408,8 +408,8 @@ const LOOKS = {
   macarena: { glb: 'agathe', tex: 'assets/macarena.jpg', frame: 0xffffff, H: 1.767, tail: 0x141012 },
   santome: { glb: 'valentin', tex: 'assets/santome.jpg', frame: 0xf2c230, H: 1.81 },
   barral: { glb: 'valentin', tex: 'assets/barral.jpg', frame: 0x2d6fd6, H: 1.81 },
-  sacha: { glb: 'valentin', tex: 'assets/sacha.jpg', frame: 0xd7263d, H: 1.81 },
-  aymeric: { glb: 'valentin', tex: 'assets/aymeric.jpg', frame: 0x1fb7d4, H: 1.81 }
+  sacha: { glb: 'valentin', tex: 'assets/sacha.jpg', frame: 0x1b2335, H: 1.81, brow: 0x2a1c14 },
+  aymeric: { glb: 'valentin', tex: 'assets/aymeric.jpg', frame: 0xf2f2f2, H: 1.81, brow: 0x1e1a18 }
 };
 const PL = [];   // une instance par joueur du moteur (même ordre que S.players)
 let playersReady = false;
@@ -430,7 +430,8 @@ function instance(p) {
   const root = USED[L.glb] ? cloneSkinned(src.scene) : src.scene; USED[L.glb] = true;
   root.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false;
     if (o.material) { o.material = o.material.clone(); o.material.roughness = 0.75; o.material.metalness = 0;
-      if (L.tex && o.material.map && o.material.map.image && o.material.map.image.width >= 512) o.material.map = TEX[L.tex]; } } });
+      if (L.tex && o.material.map && o.material.map.image && o.material.map.image.width >= 512) o.material.map = TEX[L.tex];
+      if (L.brow && /Hair/.test(o.material.name)) o.material.color.set(L.brow); } } });   // sourcils teintés
   return makeInstance(root, p, L);
 }
 async function loadPlayers() {
