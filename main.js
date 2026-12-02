@@ -9,9 +9,34 @@ const cv = document.getElementById('c');
 // ---------- Interface ----------
 const toastEl = document.getElementById('toast'); let toastT = 0;
 E.UI.toast = msg => { toastEl.textContent = msg; toastEl.classList.add('on'); toastT = 1.1; };
-E.UI.hud = () => { document.getElementById('n').textContent = S.teams[0].pts; document.getElementById('best').textContent = S.teams[1].pts; };
+// Tableau de score type TV : service, jeux, points du jeu en cours (tie-break en chiffres)
+const rows = [0, 1].map(t => { const r = document.getElementById('r' + t); return { r, g: r.querySelector('.g'), p: r.querySelector('.p') }; });
+const tagEl = document.getElementById('tag');
+E.UI.hud = () => {
+  const m = S.match, srv = S.serve && S.phase !== 'over' ? S.serve.team : -1;
+  rows.forEach((o, t) => { o.g.textContent = m.games[t]; o.p.textContent = m.over ? '' : E.ptsLabel(t); o.r.classList.toggle('srv', srv === t); });
+  const tag = m.over ? 'Final' : m.tb ? 'Tie-break' : m.pts[0] === 3 && m.pts[1] === 3 ? 'Punto de oro' : '';
+  tagEl.textContent = tag; tagEl.classList.toggle('on', !!tag);
+};
 document.getElementById('opp').textContent = S.teams[1].short;
-document.getElementById('sub').textContent = 'Partido · vs ' + S.teams[1].short;
+document.getElementById('sub').textContent = '1 set · vs ' + S.teams[1].short;
+// Bandeaux (jeu, changement de côté, punto de oro, balle de match) — durée en secondes réelles
+const banEl = document.getElementById('banner'); let banT = 0;
+E.UI.banner = (t, sub, d) => { banEl.querySelector('b').textContent = t; banEl.querySelector('span').textContent = sub || ''; banEl.classList.add('on'); banT = d || 1.8; };
+// Fin de match
+const fin = document.getElementById('fin');
+fin.addEventListener('pointerdown', e => e.stopPropagation());
+E.UI.over = team => {
+  if (team < 0) { fin.classList.remove('on'); return; }
+  const m = S.match, w = m.won;
+  document.getElementById('finT').textContent = team === 0 ? '¡Partido!' : 'Partido perdido';
+  document.getElementById('finW').textContent = team === 0 ? 'Valentin & Agathe ganan' : S.teams[1].short + ' ganan';
+  document.getElementById('finR').innerHTML = m.games[0] + ' – ' + m.games[1] + (m.tbScore ? ' <small>(' + m.tbScore[0] + '-' + m.tbScore[1] + ')</small>' : '');
+  document.getElementById('finS').textContent = 'Puntos ganados ' + w[0] + ' – ' + w[1] + ' · ' + S.level.name;
+  fin.classList.add('on');
+};
+btn('bFinR', () => E.relaunch());
+btn('bFinX', () => fin.classList.remove('on'));
 const hintEl = document.getElementById('hint'), HINT0 = hintEl.textContent;
 E.UI.hint = msg => { hintEl.textContent = msg || HINT0; hintEl.style.opacity = msg || S.pointNo < 4 ? '' : '0'; };
 
@@ -102,7 +127,7 @@ let fpsN = 0, fpsT = performance.now();
 async function boot() {
   if (use2d) R = window.RENDER2D;
   else {
-    try { const m = await import('./render3d.min.js?v=f2e'); R = m.default; }
+    try { const m = await import('./render3d.min.js?v=f3a'); R = m.default; }
     catch (err) { console.error(err); R = window.RENDER2D; }
   }
   await R.init(cv);
@@ -121,6 +146,7 @@ function frame(now) {
   if (!started) acc = 0;
   while (acc >= STEP) { E.update(STEP); acc -= STEP * 1 / E.timeScale(); }   // temps de jeu = temps réel × facteur du niveau
   if (toastT > 0 && (toastT -= dtReal) <= 0) toastEl.classList.remove('on');
+  if (banT > 0 && (banT -= dtReal * (started ? 1 : 0)) <= 0) banEl.classList.remove('on');
   E.camUpdate(dtReal);
   lastCam = now;
   R.frame(now, dtReal);

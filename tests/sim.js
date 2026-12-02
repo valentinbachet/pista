@@ -16,7 +16,12 @@ function run(level, seedV) {
   const M = { flips: 0, pts: 0, win: { 0: { net: 0, back: 0 }, 1: { net: 0, back: 0 } }, vol: 0, volBad: 0, volBadWhy: {}, lob: { passe: 0, court: 0 }, overlap: 0, steps: 0, shots: { 0: {}, 1: {} } };
   let netPrev = [S.teams[0].net, S.teams[1].net], snap = null, oppHitY = {};
   const why = {}, glass = { n: 0, ok: 0, key: '', open: false, dt: [], wy: [] }, CLx = 10;
-  while (S.pointNo < NPTS) {
+  let base = 0, tot = [0, 0], matches = [0, 0], tbs = 0;
+  while (base + S.pointNo < NPTS) {
+    if (S.phase === 'over') {   // match fini : on cumule et on relance
+      base += S.pointNo; tot[0] += S.teams[0].pts; tot[1] += S.teams[1].pts; matches[S.match.winner]++; if (S.match.tbScore) tbs++;
+      E.relaunch(); lastPts = 0;
+    }
     // service : on lance dès que possible
     if (S.phase === 'serve' && S.serve.server === pl && S.serve.stage === 'hold') E.press(0.3 + rnd() * 0.4);
     // échange : on vise le bon moment avec une erreur de timing
@@ -77,13 +82,14 @@ function run(level, seedV) {
     if (S.phase !== 'live') glass.open = false;
     if (S.lastPoint && S.teams[0].pts + S.teams[1].pts !== lastPts) { lastPts = S.teams[0].pts + S.teams[1].pts; rallies.push(S.lastPoint.rally); }
   }
-  const won = S.teams[0].pts / (S.teams[0].pts + S.teams[1].pts);
+  tot[0] += S.teams[0].pts; tot[1] += S.teams[1].pts;
+  const won = tot[0] / (tot[0] + tot[1]);
   const avg = rallies.reduce((a, b) => a + b, 0) / rallies.length;
-  return { level, won, avg, hits, kinds, why, glass, M };
+  return { level, won, avg, hits, kinds, why, glass, M, matches, tbs };
 }
 for (const lv of ['tranquilo', 'normal', 'pro']) {
   const R = run(lv, 7);
-  console.log(`${lv.padEnd(9)} points gagnés ${(R.won * 100).toFixed(0)} %  · échange moyen ${R.avg.toFixed(1)} frappes · frappes Valentin ${R.hits.human} dont coups hauts ${(R.hits.over / R.hits.human * 100).toFixed(0)} %`);
+  console.log(`${lv.padEnd(9)} matchs ${R.matches[0]}-${R.matches[1]} (dont ${R.tbs} tie-breaks) · points gagnés ${(R.won * 100).toFixed(0)} %  · échange moyen ${R.avg.toFixed(1)} frappes · frappes Valentin ${R.hits.human} dont coups hauts ${(R.hits.over / R.hits.human * 100).toFixed(0)} %`);
   console.log(`   balles de vitre récupérées : ${R.glass.ok}/${R.glass.n} (${(R.glass.ok / R.glass.n * 100).toFixed(0)} %) · temps vitre→frappe ${(R.glass.dt.reduce((a, b) => a + b, 0) / R.glass.dt.length).toFixed(2)} s réelles · frappe à ${(R.glass.wy.reduce((a, b) => a + b, 0) / R.glass.wy.length).toFixed(2)} m de la vitre`);
   const top = Object.entries(R.why).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, v]) => `${k.startsWith('0') ? 'nous' : 'eux'}:${k.slice(2)}=${v}`).join(' · ');
   console.log('   fins de point :', top);

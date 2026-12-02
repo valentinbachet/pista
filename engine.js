@@ -62,10 +62,43 @@ const S = {
   players: [],
   lastTeam: -1, lastHitter: null, nb: 0, ag: false, lastGlass: '', crossed: false, ballSide: 0, netTouch: false,
   serving: false, returnPending: false, lobEval: null, lobPassed: false, serve: null, des: null, rally: 0, pointNo: 0, lastPoint: null,
+  match: null,
   ball: { x: 0, y: -8, z: 1, vx: 0, vy: 0, vz: 0, s: 0, out: false, exitKind: '', py: -8, trail: [] },
   pl: null, stick: { x: 0, y: 0, on: false }, level: LEVELS.normal, levelId: 'normal', marks: [], highBall: false
 };
 const sg = p => p.team ? -1 : 1;
+
+// ---------- Match : 1 set de 4 jeux, punto de oro à 40-40, tie-break à 3-3 en 7 points (2 d'écart) ----------
+// Ordre de service : Valentin, un Rayo, Agathe, l'autre Rayo ; Valentin sert toujours le premier jeu.
+const GAMES = 4, TB_AT = 3, TB_PTS = 7;
+function newMatch() {
+  return { games: [0, 0], pts: [0, 0], tb: false, over: false, winner: -1, gameNo: 0, tbStart: 0, tbScore: null,
+    won: [0, 0], order: null, gold: 0 };
+}
+S.match = newMatch();
+const PT = ['0', '15', '30', '40'];
+// affichage des points du jeu en cours (TV) : ['40', '30'], tie-break en chiffres
+function ptsLabel(t) { const m = S.match; return m.tb ? String(m.pts[t]) : PT[Math.min(3, m.pts[t])]; }
+// balle de jeu / set / match pour l'équipe t ?
+function gamePointFor(t) {
+  const m = S.match, a = m.pts[t], b = m.pts[1 - t];
+  return m.tb ? a >= TB_PTS - 1 && a > b : a === 3;
+}
+function matchPointFor(t) { const m = S.match; return !m.over && gamePointFor(t) && (m.tb || m.games[t] === GAMES - 1); }
+// marque le point dans le jeu ; renvoie { game, side, over } pour l'enchaînement (bandeaux, pause)
+function scorePoint(team) {
+  const m = S.match, o = 1 - team; m.won[team]++;
+  m.pts[team]++;
+  const n = m.pts[0] + m.pts[1];
+  const gameWon = m.tb ? m.pts[team] >= TB_PTS && m.pts[team] - m.pts[o] >= 2 : m.pts[team] >= 4;   // punto de oro : 4 points suffisent
+  if (!gameWon) return { game: false, side: m.tb && n % 6 === 0, over: false };
+  if (m.tb) m.tbScore = m.pts.slice();
+  m.games[team]++; m.gameNo++; m.pts = [0, 0]; m.gold = 0;
+  if (m.tb || m.games[team] >= GAMES) { m.over = true; m.winner = team; return { game: true, side: false, over: true }; }
+  if (m.games[0] === TB_AT && m.games[1] === TB_AT) { m.tb = true; m.tbStart = m.gameNo % 4; }
+  return { game: true, side: m.gameNo % 2 === 1, over: false };
+}
+function setLine() { const m = S.match; return m.games[0] + '-' + m.games[1] + (m.tbScore ? ' (' + m.tbScore[0] + '-' + m.tbScore[1] + ')' : ''); }
 const toL = (p, x, y) => { const s = sg(p); return [x * s, y * s]; };   // monde ↔ local (involution)
 
 function mkPlayer(def, team, idx) {
@@ -85,7 +118,7 @@ function setLevel(id) {
 function timeScale() { return S.level.f * (S.highBall ? S.level.slow : 1); }
 
 // Interface utilisateur branchée par main.js (toast, score, son)
-const UI = { toast: () => {}, hud: () => {}, sound: () => {}, hint: () => {} };
+const UI = { toast: () => {}, hud: () => {}, sound: () => {}, hint: () => {}, banner: () => {}, over: () => {} };
 
 // ---------- Physique ----------
 function stepBall(b, dt, emit, rand) {
@@ -375,8 +408,26 @@ function point(team, why) {
   UI.toast(team === 0 ? why + ' · ¡Punto!' : why + ' · punto rival');
   S.phase = 'dead'; S.deadT = 1.7; S.pointNo++; S.serving = false; S.des = null;
   for (const p of S.players) p.tgt = null;
+  const r = scorePoint(team), m = S.match, who = team === 0 ? 'Nosotros' : S.teams[1].short;
+  if (r.over) {
+    log('match', team + ' ' + setLine());
+    S.phase = 'over';
+    UI.banner(team === 0 ? '¡Partido!' : 'Partido perdido', who + ' · ' + setLine(), 2.2);
+    setTimeout0(() => UI.over(team), 2.2);
+  } else if (r.game) {
+    log('game', team + ' ' + m.games.join('-'));
+    const sub = m.tb ? '3-3 · Tie-break a 7 puntos' : m.games[0] + '-' + m.games[1];
+    UI.banner('Juego · ' + who, sub + (r.side ? ' · Cambio de lado' : ''), r.side ? 2.6 : 1.9);
+    S.deadT = r.side ? 3.7 : 2.6;
+  } else if (r.side) {
+    UI.banner('Cambio de lado', 'Tie-break ' + m.pts[0] + '-' + m.pts[1], 2.2);
+    S.deadT = 3.7;
+  }
   UI.hud();
 }
+// fin de match différée en temps de jeu (pas de setTimeout : la boucle à pas fixe et les tests restent déterministes)
+let overAt = -1, overCb = null;
+function setTimeout0(cb, d) { overAt = S.t + d; overCb = cb; }
 function serveFault(why) {
   if (S.phase !== 'live') return;
   if (S.serve.n === 1) {
@@ -389,8 +440,14 @@ function replayServe() { log('let'); UI.toast('Let'); S.phase = 'dead'; S.deadT 
 function setupServe() {
   const again = S.serve && S.serve.again;
   if (!again) {
-    const n = S.pointNo, team = Math.floor(n / 4) % 2, idx = Math.floor(n / 8) % 2, side = n % 2 ? -1 : 1;
-    const server = S.players.find(p => p.team === team && p.id % 2 === idx);
+    const m = S.match, ord = serveOrder(), k = m.pts[0] + m.pts[1];
+    // jeu normal : un serveur par jeu, côté droit (égalité) puis alterné ; tie-break : 1 point puis 2 chacun, côté selon la parité
+    const server = m.tb ? ord[(m.tbStart + Math.floor((k + 1) / 2)) % 4] : ord[m.gameNo % 4], team = server.team;
+    let side = k % 2 ? -1 : 1;
+    if (!m.tb && m.pts[0] === 3 && m.pts[1] === 3) {   // punto de oro : la paire qui reçoit choisit le receveur
+      if (!m.gold) m.gold = team === 1 ? S.pl.home : (rnd() < 0.5 ? 1 : -1);
+      side = m.gold;
+    }
     const receiver = S.players.find(p => p.team !== team && p.home === side);
     S.serve = { team, server, receiver, side, n: 1 };
   }
@@ -401,7 +458,18 @@ function setupServe() {
   S.phase = 'serve'; S.lastTeam = -1; S.nb = 0; S.des = null; S.rally = 0; S.lobEval = null; S.lobPassed = false;
   S.teams[sv.team].net = true; S.teams[1 - sv.team].net = false;
   UI.hint(sv.server.human && !S.auto ? 'Touchez pour servir · le doigt vise le carré' : '');
+  const m = S.match;
+  if (!again) {
+    const mp = [0, 1].find(matchPointFor);
+    if (mp !== undefined) UI.banner(mp === 0 ? 'Bola de partido' : 'Bola de partido · ' + S.teams[1].short, (m.tb ? 'Tie-break ' : '') + ptsLabel(0) + '-' + ptsLabel(1), 1.6);
+    else if (!m.tb && m.pts[0] === 3 && m.pts[1] === 3) UI.banner('Punto de oro', sv.receiver.name + ' resta', 1.6);
+  }
   UI.hud();
+}
+function serveOrder() {   // Valentin, Rayo (même côté que Valentin), Agathe, l'autre Rayo
+  const m = S.match;
+  if (!m.order) { const P = S.players; m.order = [P[0], P.find(p => p.team === 1 && p.home === P[0].home), P[1], P.find(p => p.team === 1 && p.home !== P[0].home)]; }
+  return m.order;
 }
 function holdBall() {   // balle dans la main libre du serveur
   const p = S.serve.server, sk = skeleton(p), b = S.ball;
@@ -560,7 +628,11 @@ function gesture(kind, dxN) {   // glissé : 'globo' (↑), 'smash' (↓) ou 'di
   if (p.swing >= 0 && p.shot === 'over' && !p.swingHit) p.ovk = kind === 'smash' ? 'smash' : kind === 'dir' ? 'vibora' : kind === 'globo' ? 'globo' : p.ovk;
 }
 function stick(x, y, on) { S.stick.x = clamp(x, -1, 1); S.stick.y = clamp(y, -1, 1); S.stick.on = !!on; }
-function relaunch() { for (const t of S.teams) t.pts = 0; S.pointNo = 0; S.serve = null; S.phase = 'dead'; S.deadT = 0.3; UI.hud(); }
+function relaunch() {
+  for (const t of S.teams) t.pts = 0;
+  S.pointNo = 0; S.serve = null; S.match = newMatch(); overAt = -1; overCb = null;
+  S.phase = 'dead'; S.deadT = 0.3; UI.over(-1); UI.hud();
+}
 
 // ---------- Mise à jour ----------
 let predT = 0;
@@ -569,6 +641,7 @@ function update(dt) {
   const b = S.ball;
 
   if (S.phase === 'dead' && (S.deadT -= dt) <= 0) setupServe();
+  if (overCb && S.t >= overAt) { const cb = overCb; overCb = null; cb(); }
   if (S.phase === 'serve') {
     const sv = S.serve;
     if (sv.stage === 'wait') {
@@ -791,7 +864,7 @@ function racketFrame(wr, a, fy = 1) {
 
 window.PISTA = {
   CW, CL, SERV, R, G, BACK_GLASS, BACK_TOP, WALL_H, sideProfile, netH, clamp,
-  S, UI, TEAMS, PATH, LEVELS, setLevel, stick, timeScale, update, simPath, solve, fly, zoneDist, press, gesture, relaunch, toL, sg,
+  S, UI, TEAMS, PATH, ptsLabel, setLine, matchPointFor, LEVELS, setLevel, stick, timeScale, update, simPath, solve, fly, zoneDist, press, gesture, relaunch, toL, sg,
   CAM, CAMS, camUpdate, playerPose, skeleton, racketFrame, ik2,
   seed: v => { seed = v >>> 0; },
   v3: { add3, sub3, mul3, dot3, len3, nrm3, crs3, lerp3, rotZ, smooth }

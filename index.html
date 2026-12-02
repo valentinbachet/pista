@@ -17,13 +17,37 @@
   .brand .t{font-family:"Didot","Bodoni 72",Georgia,serif;font-style:italic;font-size:21px;color:#f6d28b;
     text-shadow:0 1px 10px rgba(0,0,0,.5);line-height:1}
   .brand .s{font-size:10px;letter-spacing:2px;text-transform:uppercase;opacity:.7;margin-top:5px}
-  #score{display:flex;gap:2px;background:rgba(10,16,30,.45);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
-    border:1px solid rgba(255,255,255,.12);border-radius:14px;padding:6px 4px;font-variant-numeric:tabular-nums}
-  #score div{min-width:52px;text-align:center}
-  #score b{display:block;font-size:20px;font-weight:700;line-height:1.05;color:#fff}
-  #score span{display:block;font-size:9px;letter-spacing:1.4px;text-transform:uppercase;opacity:.6}
-  #score div+div{border-left:1px solid rgba(255,255,255,.12)}
-  #score .hi b{color:#f6d28b}
+  #score{background:rgba(10,16,30,.55);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
+    border:1px solid rgba(255,255,255,.14);border-radius:10px;overflow:hidden;font-variant-numeric:tabular-nums;min-width:168px}
+  #score .row{display:grid;grid-template-columns:19px 1fr 24px 34px;align-items:center;height:24px}
+  #score .row+.row{border-top:1px solid rgba(255,255,255,.1)}
+  #score .sv{width:7px;height:7px;border-radius:50%;margin-left:7px;background:#e4f25a;box-shadow:0 0 5px #e4f25a;opacity:0}
+  #score .row.srv .sv{opacity:1}
+  #score .nm{font-size:10.5px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;white-space:nowrap;opacity:.9;padding-right:6px}
+  #score .row.hi .nm{color:#f6d28b}
+  #score .g{font-size:15px;font-weight:700;text-align:center;color:#fff}
+  #score .p{height:100%;display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:700;
+    background:#f6d28b;color:#14213a}
+  #score .tag{display:none;font-size:8.5px;letter-spacing:1.6px;text-transform:uppercase;text-align:center;padding:3px 0;
+    background:rgba(246,210,139,.18);color:#f6d28b;font-weight:700}
+  #score .tag.on{display:block}
+  #banner{position:fixed;left:0;right:0;top:36%;text-align:center;pointer-events:none;opacity:0;transform:translateY(8px);
+    transition:opacity .25s,transform .25s;text-shadow:0 2px 14px rgba(0,0,0,.6)}
+  #banner.on{opacity:1;transform:none}
+  #banner b{display:block;font-family:"Didot","Bodoni 72",Georgia,serif;font-style:italic;font-weight:400;font-size:34px;color:#f6d28b}
+  #banner span{display:block;margin-top:6px;font-size:11.5px;letter-spacing:2.2px;text-transform:uppercase;color:#fff;opacity:.9}
+  #fin{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(10,16,30,.6);
+    backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);z-index:6}
+  #fin.on{display:flex}
+  #fin .card{width:min(320px,86vw);background:rgba(16,24,44,.94);border:1px solid rgba(246,210,139,.4);border-radius:20px;padding:20px 18px 16px;text-align:center}
+  #fin h3{margin:0;font-family:"Didot","Bodoni 72",Georgia,serif;font-style:italic;font-weight:400;font-size:30px;color:#f6d28b}
+  #fin .who{margin-top:4px;font-size:11px;letter-spacing:2px;text-transform:uppercase;opacity:.7}
+  #fin .res{margin:16px 0 4px;font-size:40px;font-weight:700;font-variant-numeric:tabular-nums;color:#fff}
+  #fin .res small{font-size:18px;opacity:.7;font-weight:600}
+  #fin .st{font-size:12px;opacity:.75;line-height:1.6}
+  #fin .bt{display:flex;gap:8px;margin-top:16px}
+  #fin button{flex:1;height:40px;border-radius:20px;border:1px solid rgba(255,255,255,.18);background:transparent;color:#f4ecdf;font:600 14px/1 inherit}
+  #fin button.main{background:#f6d28b;color:#14213a;border-color:#f6d28b}
   #toast{position:fixed;left:50%;top:24%;transform:translate(-50%,-50%) translateY(8px);opacity:0;
     font-family:"Didot","Bodoni 72",Georgia,serif;font-style:italic;font-size:22px;color:#fff;
     background:rgba(10,16,30,.5);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
@@ -80,10 +104,15 @@
 <body>
 <canvas id="c"></canvas>
 <div id="hud">
-  <div class="brand"><div class="t">Padel en Sevilla</div><div class="s" id="sub">Partido · vs Los Rayos</div></div>
-  <div id="score"><div class="hi"><b id="n">0</b><span>Nosotros</span></div><div><b id="best">0</b><span id="opp">Ellos</span></div></div>
+  <div class="brand"><div class="t">Padel en Sevilla</div><div class="s" id="sub">1 set · vs Los Rayos</div></div>
+  <div id="score">
+    <div class="row hi" id="r0"><i class="sv"></i><span class="nm">Nosotros</span><b class="g">0</b><b class="p">0</b></div>
+    <div class="row" id="r1"><i class="sv"></i><span class="nm" id="opp">Ellos</span><b class="g">0</b><b class="p">0</b></div>
+    <div class="tag" id="tag"></div>
+  </div>
 </div>
 <div id="toast"></div>
+<div id="banner"><b></b><span></span></div>
 <div id="swipe"></div>
 <div id="joy"><i></i></div>
 <div id="load">Chargement…</div>
@@ -119,14 +148,20 @@
   </dl>
   <button id="bHelpOk">¡Vamos!</button>
 </div></div>
+<div id="fin"><div class="card">
+  <h3 id="finT">¡Partido!</h3><div class="who" id="finW"></div>
+  <div class="res" id="finR"></div>
+  <div class="st" id="finS"></div>
+  <div class="bt"><button id="bFinX">Cerrar</button><button class="main" id="bFinR">Revancha</button></div>
+</div></div>
 <div id="bar">
   <button id="bLvl">Normal</button>
   <button id="bAuto">Auto</button>
   <button id="bCam">Vue large</button>
   <button id="bReset">Relancer</button>
 </div>
-<script src="engine.js?v=f2e"></script>
-<script src="render2d.js?v=f2e"></script>
-<script src="main.js?v=f2e"></script>
+<script src="engine.js?v=f3a"></script>
+<script src="render2d.js?v=f3a"></script>
+<script src="main.js?v=f3a"></script>
 </body>
 </html>
