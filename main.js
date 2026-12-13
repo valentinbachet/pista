@@ -227,7 +227,7 @@ let fpsN = 0, fpsT = performance.now();
 async function boot() {
   if (use2d) R = window.RENDER2D;
   else {
-    try { const m = await import('./render3d.min.js?v=s6a'); R = m.default; }
+    try { const m = await import('./render3d.min.js?v=s6b'); R = m.default; }
     catch (err) { console.error(err); R = window.RENDER2D; }
   }
   await R.init(cv);
@@ -244,7 +244,7 @@ function frame(now) {
   acc += Math.min(0.1, (now - last) / 1000); last = now;
   const dtReal = (now - lastCam) / 1000;
   if (!started) acc = 0;
-  while (acc >= STEP) { E.update(STEP); acc -= STEP * 1 / E.timeScale(); }   // temps de jeu = temps réel × facteur du niveau
+  while (acc >= STEP) { E.update(STEP); acc -= STEP; }   // temps réel : seule la balle est ralentie (E.ballScale)
   if (toastT > 0 && (toastT -= dtReal) <= 0) toastEl.classList.remove('on');
   if (banT > 0 && (banT -= dtReal * (started ? 1 : 0)) <= 0) banEl.classList.remove('on');
   E.camUpdate(dtReal);

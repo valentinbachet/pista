@@ -1,5 +1,5 @@
 // Matchs simulés : node tests/sim.js [points] [sigma_s] — joueur simulé qui appuie avec une erreur de timing gaussienne
-// (sigma en secondes RÉELLES : à Tranquilo, une seconde réelle = 0,6 s de jeu) et choisit un geste au hasard sur les balles hautes.
+// (sigma en secondes RÉELLES ; RT() = secondes de simulation par seconde réelle : 1 depuis que seule la balle ralentit) et choisit un geste au hasard sur les balles hautes.
 global.window = {};
 const path = require('path');
 delete require.cache[require.resolve(path.join(__dirname, '../engine.js'))];
@@ -8,7 +8,7 @@ const NPTS = +process.argv[2] || 300, SIG = +(process.argv[3] || 0.12);
 function run(level, seedV) {
   delete require.cache[require.resolve(path.join(__dirname, '../engine.js'))];
   require(path.join(__dirname, '../engine.js'));
-  const E = window.PISTA, S = E.S; E.seed(seedV); if (process.env.OPP) E.setOpponent(+process.env.OPP); E.setLevel(level);
+  const E = window.PISTA, S = E.S, RT = () => (E.ballScale ? 1 : S.level.f); E.seed(seedV); if (process.env.OPP) E.setOpponent(+process.env.OPP); E.setLevel(level);
   let r = 12345 + seedV; const rnd = () => ((r = (r * 1103515245 + 12345) >>> 0) / 4294967296);
   const gauss = () => { let u = 0; for (let i = 0; i < 6; i++) u += rnd(); return (u - 3) * Math.SQRT2; };
   const pl = S.pl, ST = 1 / 120;
@@ -28,7 +28,7 @@ function run(level, seedV) {
     if (S.phase === 'live' && S.des === pl && pl.tgt && pl.swing < 0) {
       const shot = pl.tgt.type === 'over' ? 'over' : 'fh', dur = shot === 'over' ? 0.4 : 0.32;
       if (!plan || plan.tgtAt !== pl.tgtAt && Math.abs(plan.t - pl.tgt.t) > 0.3) {
-        plan = { tgtAt: pl.tgtAt, t: pl.tgt.t, err: gauss() * SIG * S.level.f, g: rnd() };
+        plan = { tgtAt: pl.tgtAt, t: pl.tgt.t, err: gauss() * SIG * RT(), g: rnd() };
       }
       const rem = pl.tgt.t - (S.t - pl.tgtAt);
       if (rem <= 0.6 * dur + plan.err) {
@@ -45,7 +45,7 @@ function run(level, seedV) {
       if (S.des === pl && pl.tgt && S.t - pl.tgtAt > -1) {
         if (pl._tg !== S.rally + ':' + S.pointNo) { pl._tg = S.rally + ':' + S.pointNo; pl._seenT = S.t; }
         const dx = pl.tgt.x - pl.x, dy = pl.tgt.y - pl.y, d = Math.hypot(dx, dy);
-        if (S.t - pl._seenT > 0.25 * S.level.f && d > 0.12) E.stick(dx / Math.max(d, 0.6), dy / Math.max(d, 0.6), true); else E.stick(0, 0, false);
+        if (S.t - pl._seenT > 0.25 * RT() && d > 0.12) E.stick(dx / Math.max(d, 0.6), dy / Math.max(d, 0.6), true); else E.stick(0, 0, false);
       } else E.stick(0, 0, false);
     }
     // balles de vitre pour Valentin : récupérées ou non
@@ -75,7 +75,7 @@ function run(level, seedV) {
         }
         S.players.forEach((o, j) => { if (o.team !== p.team) oppHitY[j] = E.toL(o, o.x, o.y)[1]; });
       }
-      if (ev.k === 'hit') { const [n, t] = ev.w.split(':'); if (n === 'Valentin') { if (glass.open) { glass.ok++; glass.open = false; glass.dt.push((S.t - glass.t0) / S.level.f); glass.wy.push(CLx + pl.y); } hits.human++; kinds[t] = (kinds[t] || 0) + 1; if (['bandeja', 'vibora', 'smash'].includes(t)) hits.over++; } }
+      if (ev.k === 'hit') { const [n, t] = ev.w.split(':'); if (n === 'Valentin') { if (glass.open) { glass.ok++; glass.open = false; glass.dt.push((S.t - glass.t0) / RT()); glass.wy.push(CLx + pl.y); } hits.human++; kinds[t] = (kinds[t] || 0) + 1; if (['bandeja', 'vibora', 'smash'].includes(t)) hits.over++; } }
       if (ev.k === 'point' && snap) { const tm = +ev.w[0]; M.win[tm][snap.net[tm] ? 'net' : 'back']++; M.pts++; }
       if (ev.k === 'point') { const [tm, ...w] = ev.w.split(' '); why[tm + ' ' + w.join(' ')] = (why[tm + ' ' + w.join(' ')] || 0) + 1; }
     }

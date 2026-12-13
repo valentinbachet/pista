@@ -147,7 +147,10 @@ function setLevel(id) {
   for (const p of S.players) if (p.team === 1) p.vmax = TEAMS[1].style.speed + L.spd;
 }
 // facteur de temps courant : niveau × léger ralenti quand une balle haute arrive pour le joueur
-function timeScale() { return S.level.f * (S.highBall ? S.level.slow : 1); }
+// Vitesse de la BALLE seule (les joueurs courent toujours en temps réel) : la balle vit dans son propre temps, ralenti par le niveau
+// (f) et un peu plus sur une balle haute du joueur (slow). Les trajectoires prédites sont converties en secondes réelles.
+function ballScale() { return S.level.f * (S.highBall ? S.level.slow : 1); }
+function timeScale() { return 1; }
 
 // Interface utilisateur branchée par main.js (toast, score, son)
 const UI = { toast: () => {}, hud: () => {}, sound: () => {}, hint: () => {}, banner: () => {}, over: () => {} };
@@ -267,11 +270,11 @@ function simPath() {
       if (sd === recv) { if (nb === 0) { PATH.fault = true; stop = true; } else ag = true; }
     } else if (k === 'out' || k === 'stop') { if (nb === 0) PATH.fault = true; stop = true; }
   };
-  const dt = 1 / 120;
+  const dt = 1 / 120, k = 1 / ballScale();   // t : temps de la balle ; PATH.t : secondes réelles
   for (let t = dt; t < 3.2 && !stop; t += dt) {
     stepBall(b, dt, emit, () => 0.5);
     if (stop) break;
-    PATH.push({ t, x: b.x, y: b.y, z: b.z, vz: b.vz, vy: b.vy, nb, ag });
+    PATH.push({ t: t * k, x: b.x, y: b.y, z: b.z, vz: b.vz, vy: b.vy, nb, ag });
   }
 }
 // meilleur point d'interception pour p (repère local), ou null
@@ -614,7 +617,7 @@ function doHit(p, q) {
   // après le coup : montée au filet ou repli
   const tm = S.teams[p.team], [, ly] = toL(p, p.x, p.y);
   S.lobPassed = false; S.lobEval = null;
-  if (sh.type === 'lob') S.lobEval = { team: p.team, t: S.t + 0.3 };   // on regarde d'abord si le globo passe
+  if (sh.type === 'lob') S.lobEval = { team: p.team, t: S.t + 0.3 / ballScale() };   // on regarde d'abord si le globo passe
   else if (['volley', 'smash', 'bandeja', 'vibora'].includes(sh.type) || ly > -6) tm.net = true;
   else if (ly < -7.2 && S.teams[1 - p.team].net) tm.net = sh.type === 'chiquita' && rnd() < 0.6;
   S.lastTeam = p.team; S.lastHitter = p; S.nb = 0; S.ag = false; S.crossed = false; S.netTouch = false;
@@ -645,7 +648,7 @@ function zoneDist(p) {
   return d < R ? d : -1;
 }
 function startSwing(p, shot) {
-  p.shot = shot; p.dur = (shot === 'over' ? 0.4 : 0.32) * (p.human && !S.auto && shot !== 'srv' ? S.level.f : 1); p.swing = 0; p.swingHit = false;
+  p.shot = shot; p.dur = shot === 'srv' ? 0.32 / ballScale() : shot === 'over' ? 0.4 : 0.32; p.swing = 0; p.swingHit = false;
   if (shot === 'over') p.ovk = p.human && !S.auto ? (p.intent === 'smash' ? 'smash' : p.intent === 'dir' ? 'vibora' : p.intent === 'globo' ? 'globo' : 'bandeja') : overKind(p);
 }
 const CONTACT = { fh: 0.5, bh: 0.5, over: 0.6, srv: 0.55 };
@@ -655,7 +658,7 @@ function press(nx) {            // doigt posé ; nx : position horizontale, 0 (g
   const p = S.pl; if (S.auto) return;
   p.aim = clamp((nx - 0.5) * 9, -4, 4); p.intent = 'drive';
   if (S.phase === 'serve' && S.serve.server === p) { if (S.serve.stage === 'hold') toss(); return; }
-  if (p.swing < 0 || (!p.swingHit && p.shot !== 'srv' && p.swing > 0.06 * S.level.f)) startSwing(p, p === S.des && p.tgt && p.tgt.type === 'over' ? 'over' : (p.side > 0 ? 'fh' : 'bh'));
+  if (p.swing < 0 || (!p.swingHit && p.shot !== 'srv' && p.swing > 0.06)) startSwing(p, p === S.des && p.tgt && p.tgt.type === 'over' ? 'over' : (p.side > 0 ? 'fh' : 'bh'));
 }
 function gesture(kind, dxN) {   // glissé : 'globo' (↑), 'smash' (↓) ou 'dir' (← →) ; dxN : déplacement horizontal / largeur d'écran
   const p = S.pl; if (S.auto) return;
@@ -688,13 +691,13 @@ function update(dt) {
       }
     } else if (sv.stage === 'hold' && (!sv.server.human || S.auto) && S.t - sv.t0 > 0.8) toss();
     if (sv.stage === 'toss' && sv.tb) {
-      if (sv.server.swing < 0 && !sv.swung && S.t - sv.tb >= 0.15) { startSwing(sv.server, 'srv'); sv.swung = true; }
-      if (S.t - sv.tb >= 0.31) { sv.swung = false; doServe(); }
+      if (sv.server.swing < 0 && !sv.swung && S.t - sv.tb >= 0.15 / ballScale()) { startSwing(sv.server, 'srv'); sv.swung = true; }
+      if (S.t - sv.tb >= 0.31 / ballScale()) { sv.swung = false; doServe(); }
     }
   }
   if (S.phase === 'serve' && S.serve.stage !== 'toss') holdBall();
   else {
-    const n = 4, h = dt / n;
+    const n = 4, h = dt * ballScale() / n;
     for (let i = 0; i < n; i++) {
       stepBall(b, h, onEvent, rnd);
       const side = b.y < 0 ? 0 : 1;
@@ -730,7 +733,7 @@ function update(dt) {
       // contact au plus près de la balle pendant le geste ; pour le joueur, la qualité dépend du timing de l'appui
       if (!p.swingHit && p.shot !== 'srv' && zd >= 0 && p.swing > 0.03 && (zd < 0.3 || (p.lastZone >= 0 && zd > p.lastZone) || p.swing > p.dur * 0.9)) {
         const q = ai ? clamp(rr(0.55, 1) * (0.7 + 0.3 * p.skill) + 0.1, 0, 1)
-          : clamp(1 - Math.abs(p.swing - CONTACT[p.shot] * p.dur) / S.level.win, 0, 1) * clamp(1.15 - zd / S.level.reach, 0, 1);
+          : clamp(1 - Math.abs(p.swing - CONTACT[p.shot] * p.dur) / (S.level.win / ballScale()), 0, 1) * clamp(1.15 - zd / S.level.reach, 0, 1);
         p.swing = Math.max(p.swing, CONTACT[p.shot] * p.dur);
         doHit(p, q);
       }
@@ -900,7 +903,7 @@ function racketFrame(wr, a, fy = 1) {
 
 window.PISTA = {
   CW, CL, SERV, R, G, BACK_GLASS, BACK_TOP, WALL_H, sideProfile, netH, clamp,
-  S, UI, TEAMS, OPPS, setOpponent, PATH, ptsLabel, setLine, matchPointFor, LEVELS, setLevel, stick, timeScale, update, simPath, solve, fly, zoneDist, press, gesture, relaunch, toL, sg,
+  S, UI, TEAMS, OPPS, setOpponent, PATH, ptsLabel, setLine, matchPointFor, LEVELS, setLevel, stick, timeScale, ballScale, update, simPath, solve, fly, zoneDist, press, gesture, relaunch, toL, sg,
   CAM, CAMS, camUpdate, playerPose, skeleton, racketFrame, ik2,
   seed: v => { seed = v >>> 0; },
   v3: { add3, sub3, mul3, dot3, len3, nrm3, crs3, lerp3, rotZ, smooth }
