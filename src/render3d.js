@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { init as decorInit, setDecor } from './decor.js';
 
 const E = window.PISTA, S = E.S;
 const { CW, CL, SERV, R: BR, BACK_GLASS, BACK_TOP, sideProfile, netH } = E;
@@ -113,33 +114,34 @@ function vpanel(ax, c, a0, a1, z0, z1) {
 
 function buildSky() {
   const g = new THREE.SphereGeometry(400, 32, 16);
+  const v3 = () => new THREE.Vector3();
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, fog: false,
-    uniforms: { sunDir: { value: new THREE.Vector3(0.6, 0.02, -0.8).normalize() } },
+    uniforms: { sunDir: { value: v3() }, c0: { value: v3() }, c1: { value: v3() }, c2: { value: v3() }, c3: { value: v3() }, cg: { value: v3() }, sunC: { value: v3() } },   // couleurs : décor
     vertexShader: 'varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); gl_Position.z = gl_Position.w; }',
-    fragmentShader: `varying vec3 vD; uniform vec3 sunDir;
+    fragmentShader: `varying vec3 vD; uniform vec3 sunDir, c0, c1, c2, c3, cg, sunC;
       void main(){ float h = clamp(vD.y, -0.2, 1.0);
-        vec3 c = mix(vec3(0.788,0.541,0.369), vec3(0.353,0.29,0.431), smoothstep(0.0, 0.06, h));
-        c = mix(c, vec3(0.114,0.165,0.322), smoothstep(0.06, 0.28, h));
-        c = mix(c, vec3(0.043,0.078,0.188), smoothstep(0.28, 0.85, h));
-        float s = max(dot(vD, sunDir), 0.0); c += vec3(1.0,0.7,0.45) * pow(s, 6.0) * 0.35 * (1.0 - smoothstep(0.0, 0.3, h));
-        if (h < 0.0) c = vec3(0.17,0.16,0.19);
+        vec3 c = mix(c0, c1, smoothstep(0.0, 0.06, h));
+        c = mix(c, c2, smoothstep(0.06, 0.28, h));
+        c = mix(c, c3, smoothstep(0.28, 0.85, h));
+        float s = max(dot(vD, sunDir), 0.0); c += sunC * pow(s, 6.0) * (1.0 - smoothstep(0.0, 0.3, h));
+        if (h < 0.0) c = cg;
         gl_FragColor = vec4(c, 1.0); }`
   });
-  const sky = new THREE.Mesh(g, mat); sky.renderOrder = -10; sky.frustumCulled = false; scene.add(sky);
+  G.skyMat = mat; const sky = new THREE.Mesh(g, mat); sky.renderOrder = -10; sky.frustumCulled = false; scene.add(sky);
   // étoiles
   const r = srand(42), pts = [];
   for (let i = 0; i < 260; i++) { const a = r() * Math.PI * 2, e = 0.25 + r() * 1.2; pts.push(Math.cos(a) * Math.cos(e) * 380, Math.sin(e) * 380, Math.sin(a) * Math.cos(e) * 380); }
   const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
   const st = new THREE.Points(sg, new THREE.PointsMaterial({ color: 0xffffff, size: 1.6, sizeAttenuation: false, transparent: true, opacity: 0.7, fog: false }));
-  st.renderOrder = -9; scene.add(st);
+  st.renderOrder = -9; scene.add(st); G.stars = st;
   // silhouettes lointaines : toits et palmiers de Séville
   const geos = [], r2 = srand(77);
   for (let i = 0; i < 90; i++) {
     const a = i / 90 * Math.PI * 2 + r2() * 0.03, d = 70 + r2() * 30, h = 4 + r2() * 12, w = 6 + r2() * 14;
     const b = new THREE.BoxGeometry(w, h, 4); b.translate(0, h / 2, 0); b.rotateY(-a + Math.PI / 2); b.translate(Math.cos(a) * d, 0, Math.sin(a) * d); geos.push(b);
   }
-  const city = new THREE.Mesh(mergeGeometries(geos), M.silhouette); scene.add(city);
+  const city = new THREE.Mesh(mergeGeometries(geos), M.silhouette); scene.add(city); G.city = city;
 }
 
 function palmTree(x, y, h, rnd) {
@@ -197,7 +199,7 @@ function buildEnvironment() {
 function buildCourt() {
   const T = THREE;
   // sol extérieur, allée, socle, gazon
-  plane(120, 120, M.ground, 0, 0, -0.01);
+  G.ground = plane(120, 120, M.ground, 0, 0, -0.01);
   plane(2 * CW + 3.2, 2 * CL + 3.2, M.walk, 0, 0, 0);
   plane(2 * CW + 0.7, 2 * CL + 0.7, M.concrete, 0, 0, 0.004);
   plane(2 * CW, 2 * CL, M.turf, 0, 0, 0.008);
@@ -207,12 +209,14 @@ function buildCourt() {
     g.rotateX(-Math.PI / 2); g.translate((x0 + x1) / 2, 0.012, -(y0 + y1) / 2); lg.push(g); };
   for (const sg of [1, -1]) { ln(-CW, sg * SERV, CW, sg * SERV); ln(0, sg * (SERV + 0.2), 0, 0); }
   const lines = new T.Mesh(mergeGeometries(lg), M.line); lines.receiveShadow = true; scene.add(lines);
-  // haies du club
+  // haies et palmiers du club (décor « base ») : regroupés pour être masqués par les autres décors
+  const n0 = scene.children.length;
   box(2 * CW + 12, 0.9, 2.4, M.hedge, 0, CL + 6, 0);
   box(0.9, 2 * CL + 12, 2.4, M.hedge, -CW - 6, 0, 0); box(0.9, 2 * CL + 12, 2.4, M.hedge, CW + 6, 0, 0);
   box(2 * CW + 12, 0.9, 2.4, M.hedge, 0, -CL - 6.5, 0);
   const rp = srand(31);
   for (const [x, y] of [[-CW - 8, CL + 9], [CW + 9, CL + 7], [-CW - 10, 2], [CW + 10, -3], [-CW - 9, -9], [CW + 8.5, CL + 14], [-2, CL + 13], [4, CL + 16]]) palmTree(x, y, 7 + rp() * 4, rp);
+  G.club = new T.Group(); scene.children.slice(n0).forEach(o => G.club.add(o)); scene.add(G.club);
 
   // parois : vitres + grillage
   const glassG = [], meshG = [], clamps = [];
@@ -261,7 +265,8 @@ function buildCourt() {
   for (const [x, y, f, sh] of [[-CW - 0.8, CL + 0.6, 1, false], [CW + 0.8, CL + 0.6, -1, false], [-CW - 0.8, 1.5, 1, true], [CW + 0.8, 1.5, -1, true],
     [-CW - 0.8, -CL - 0.6, 1, false], [CW + 0.8, -CL - 0.6, -1, false]]) lightPole(x, y, f, sh);
   glowSprites();
-  scene.add(new T.HemisphereLight(0x6a7cab, 0x3a3234, 0.8));
+  G.hemi = new T.HemisphereLight(0x6a7cab, 0x3a3234, 0.8); scene.add(G.hemi);
+  G.sun = new T.DirectionalLight(0xffffff, 0); scene.add(G.sun, G.sun.target);
 }
 
 // ---------- Filet ----------
@@ -451,6 +456,7 @@ async function swapOpponents() {
     P.racket.traverse(o => { if (o.isMesh) [].concat(o.material).forEach(m => { if (m !== RK.gripMat && m !== RK.darkMat) m.dispose(); }); });
     PL[i] = instance(P.pl);
   }
+  setDecor(S.opp);
   playersReady = true;
 }
 
@@ -638,6 +644,8 @@ async function init(canvas) {
   scene.fog = new THREE.Fog(0x1f2338, 30, 110);
   camera = new THREE.PerspectiveCamera(50, 1, 0.1, 500); camera.matrixAutoUpdate = true;
   materials(); buildEnvironment(); buildSky(); buildCourt(); buildNet(); buildBall();
+  decorInit({ scene, canvasTex, srand, CW, CL, sky: G.skyMat, stars: G.stars, city: G.city, club: G.club, ground: G.ground, hemi: G.hemi, sun: G.sun });
+  setDecor(S.opp);
   resize(); addEventListener('resize', resize);
   await loadPlayers();
 }
