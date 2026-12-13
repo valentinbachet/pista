@@ -66,6 +66,7 @@
   #load{position:fixed;left:0;right:0;top:46%;text-align:center;font-family:"Didot","Bodoni 72",Georgia,serif;font-style:italic;
     font-size:18px;color:#f6d28b;opacity:.8;pointer-events:none;transition:opacity .4s}
   body.ready #load{opacity:0}
+  #trail{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
   #swipe{position:fixed;width:56px;height:56px;margin:-28px 0 0 -28px;border-radius:50%;border:2px solid rgba(246,210,139,.7);opacity:0;pointer-events:none;transition:opacity .25s}
   #swipe.on{opacity:1;transition:none}
   #fps{display:none;position:fixed;left:8px;top:calc(env(safe-area-inset-top) + 64px);font:11px/1.3 ui-monospace,Menlo,monospace;
@@ -142,6 +143,7 @@
 <div id="banner"><b></b><span></span></div>
 <div id="swipe"></div>
 <div id="joy"><i></i></div>
+<canvas id="trail"></canvas>
 <div id="load">Chargement…</div>
 <div id="fps"></div>
 <div id="hint">Pouce gauche = courir · pouce droit : touchez = frapper, ← → = viser, ↑ = globo</div>
@@ -183,7 +185,7 @@
   <div class="bt"><button id="bFinX">Cerrar</button><button class="main" id="bFinR">Revancha</button></div>
 </div></div>
 <div id="cuadro"><div class="card">
-  <h3 id="cuT">Torneo de la Feria</h3><div class="who" id="cuW">Sevilla · 4 rondas · 1 set</div>
+  <h3 id="cuT">Torneo de la Feria</h3><div class="who" id="cuW">Sevilla · 4 rondas · 1 set corto</div>
   <ol id="cuL"></ol>
   <div class="st" id="cuS"></div>
   <div class="bt"><button id="bCuReset">Reiniciar</button><button class="main" id="bCuGo">¡A jugar!</button></div>
@@ -195,9 +197,9 @@
   <button id="bCam">Vue large</button>
   <button id="bReset">Relancer</button>
 </div>
-<script src="engine.js?v=s6b"></script>
-<script src="render2d.js?v=s6b"></script>
-<script src="sound.js?v=s6b"></script>
-<script src="main.js?v=s6b"></script>
+<script src="engine.js?v=s6c"></script>
+<script src="render2d.js?v=s6c"></script>
+<script src="sound.js?v=s6c"></script>
+<script src="main.js?v=s6c"></script>
 </body>
 </html>

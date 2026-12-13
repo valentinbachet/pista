@@ -177,6 +177,36 @@ btn('bHelpOk', () => { help.classList.remove('on'); try { localStorage.setItem('
 help.addEventListener('pointerdown', e => e.stopPropagation());
 if (qs.has('lv')) pick(qs.get('lv')); else menu.classList.add('on');
 
+// ---------- Traînée des doigts : trait blanc discret qui suit le pouce et s'efface en ~0,3 s ----------
+// pouce gauche toujours ; pouce droit seulement avec ?trailR=1 (option à valider par Valentin)
+const TRAIL_R = qs.has('trailR'), TRAIL_LIFE = 300;
+const tcv = document.getElementById('trail'), tcx = tcv.getContext('2d'), TR = [];
+let trailRAF = 0;
+function trailSize() { const d = Math.min(2, devicePixelRatio || 1); tcv.width = innerWidth * d; tcv.height = innerHeight * d; tcx.setTransform(d, 0, 0, d, 0, 0); }
+trailSize(); addEventListener('resize', trailSize);
+function trailAdd(id, x, y, gold) {
+  let t = TR.find(o => o.id === id && o.live);
+  if (!t) { t = { id, live: true, gold, pts: [] }; TR.push(t); }
+  t.pts.push({ x, y, t: performance.now() });
+  if (!trailRAF) trailRAF = requestAnimationFrame(trailDraw);
+}
+function trailEnd(id) { const t = TR.find(o => o.id === id && o.live); if (t) t.live = false; }
+function trailDraw() {
+  const now = performance.now();
+  tcx.clearRect(0, 0, innerWidth, innerHeight); tcx.lineCap = tcx.lineJoin = 'round'; tcx.shadowColor = 'rgba(10,20,40,.35)'; tcx.shadowBlur = 4;
+  for (let k = TR.length - 1; k >= 0; k--) {
+    const t = TR[k], P = t.pts;
+    while (P.length && now - P[0].t > TRAIL_LIFE) P.shift();
+    if (!P.length) { if (!t.live) TR.splice(k, 1); continue; }
+    for (let i = 1; i < P.length; i++) {
+      const a = 1 - (now - P[i].t) / TRAIL_LIFE;   // 1 = point le plus récent, 0 = effacé
+      tcx.strokeStyle = t.gold ? `rgba(246,210,139,${0.8 * a})` : `rgba(255,255,255,${0.75 * a})`;
+      tcx.lineWidth = 3 + 7 * a;
+      tcx.beginPath(); tcx.moveTo(P[i - 1].x, P[i - 1].y); tcx.lineTo(P[i].x, P[i].y); tcx.stroke();
+    }
+  }
+  trailRAF = TR.length ? requestAnimationFrame(trailDraw) : 0;
+}
 // ---------- Pouce gauche : joystick (apparaît où le pouce se pose) ----------
 const joy = document.getElementById('joy'), knob = joy.querySelector('i'), JR = 46;
 let js = null;
@@ -194,16 +224,17 @@ cv.addEventListener('pointerdown', e => {
   e.preventDefault(); if (!started) return;
   if (isLeft(e.clientX) && !js && !(S.phase === 'serve' && S.serve && S.serve.server === S.pl)) {
     js = { id: e.pointerId, x: e.clientX, y: e.clientY };
-    joy.style.left = e.clientX + 'px'; joy.style.top = e.clientY + 'px'; joy.classList.add('on'); joyMove(e); return;
+    joy.style.left = e.clientX + 'px'; joy.style.top = e.clientY + 'px'; joy.classList.add('on'); joyMove(e); trailAdd(e.pointerId, e.clientX, e.clientY, false); return;
   }
   if (g) return;
   g = { id: e.pointerId, x: e.clientX, y: e.clientY, kind: null };
   ring.style.left = e.clientX + 'px'; ring.style.top = e.clientY + 'px'; ring.classList.add('on');
+  if (TRAIL_R) trailAdd(e.pointerId, e.clientX, e.clientY, true);
   E.press(isLeft(0) ? clamp01((e.clientX / innerWidth - 0.45) / 0.55) : e.clientX / innerWidth);   // la zone de droite couvre toute la largeur de visée
 });
 function clamp01(v) { return Math.max(0, Math.min(1, v)); }
 cv.addEventListener('pointermove', e => {
-  if (js && js.id === e.pointerId) return joyMove(e);
+  if (js && js.id === e.pointerId) { trailAdd(e.pointerId, e.clientX, e.clientY, false); return joyMove(e); }
   if (!g || g.id !== e.pointerId) return;
   const dx = e.clientX - g.x, dy = e.clientY - g.y, th = Math.min(30, innerWidth * 0.07);
   if (g.kind) E.gesture(g.kind, dx / innerWidth);          // le glissé continue d'ajuster la direction
@@ -211,8 +242,10 @@ cv.addEventListener('pointermove', e => {
   else if (dy > th && dy > Math.abs(dx)) { g.kind = 'smash'; E.gesture('smash', dx / innerWidth); }
   else if (Math.abs(dx) > th) { g.kind = 'dir'; E.gesture('dir', dx / innerWidth); }
   ring.style.left = e.clientX + 'px'; ring.style.top = e.clientY + 'px';
+  if (TRAIL_R) trailAdd(e.pointerId, e.clientX, e.clientY, true);
 });
 const up = e => {
+  trailEnd(e.pointerId);
   if (js && js.id === e.pointerId) { js = null; joy.classList.remove('on'); knob.style.transform = ''; E.stick(0, 0, false); }
   if (g && g.id === e.pointerId) { g = null; ring.classList.remove('on'); }
 };
@@ -227,7 +260,7 @@ let fpsN = 0, fpsT = performance.now();
 async function boot() {
   if (use2d) R = window.RENDER2D;
   else {
-    try { const m = await import('./render3d.min.js?v=s6b'); R = m.default; }
+    try { const m = await import('./render3d.min.js?v=s6c'); R = m.default; }
     catch (err) { console.error(err); R = window.RENDER2D; }
   }
   await R.init(cv);

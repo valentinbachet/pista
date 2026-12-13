@@ -94,9 +94,10 @@ const S = {
 };
 const sg = p => p.team ? -1 : 1;
 
-// ---------- Match : 1 set de 4 jeux, punto de oro à 40-40, tie-break à 3-3 en 7 points (2 d'écart) ----------
+// ---------- Match : 1 set court, 2 jeux d'écart (2-0, 3-1), punto de oro à 40-40, tie-break à 2-2 en 7 points (2 d'écart) ----------
 // Ordre de service : Valentin, un Rayo, Agathe, l'autre Rayo ; Valentin sert toujours le premier jeu.
-const GAMES = 4, TB_AT = 3, TB_PTS = 7;
+const GAMES = 2, TB_AT = 2, TB_PTS = 7;
+const setWon = (a, b) => a >= GAMES && a - b >= 2;   // le jeu gagné donne-t-il le set ?
 function newMatch() {
   return { games: [0, 0], pts: [0, 0], tb: false, over: false, winner: -1, gameNo: 0, tbStart: 0, tbScore: null,
     won: [0, 0], order: null, gold: 0 };
@@ -110,7 +111,7 @@ function gamePointFor(t) {
   const m = S.match, a = m.pts[t], b = m.pts[1 - t];
   return m.tb ? a >= TB_PTS - 1 && a > b : a === 3;
 }
-function matchPointFor(t) { const m = S.match; return !m.over && gamePointFor(t) && (m.tb || m.games[t] === GAMES - 1); }
+function matchPointFor(t) { const m = S.match; return !m.over && gamePointFor(t) && (m.tb || setWon(m.games[t] + 1, m.games[1 - t])); }
 // marque le point dans le jeu ; renvoie { game, side, over } pour l'enchaînement (bandeaux, pause)
 function scorePoint(team) {
   const m = S.match, o = 1 - team; m.won[team]++;
@@ -120,7 +121,7 @@ function scorePoint(team) {
   if (!gameWon) return { game: false, side: m.tb && n % 6 === 0, over: false };
   if (m.tb) m.tbScore = m.pts.slice();
   m.games[team]++; m.gameNo++; m.pts = [0, 0]; m.gold = 0;
-  if (m.tb || m.games[team] >= GAMES) { m.over = true; m.winner = team; return { game: true, side: false, over: true }; }
+  if (m.tb || setWon(m.games[team], m.games[o])) { m.over = true; m.winner = team; return { game: true, side: false, over: true }; }
   if (m.games[0] === TB_AT && m.games[1] === TB_AT) { m.tb = true; m.tbStart = m.gameNo % 4; }
   return { game: true, side: m.gameNo % 2 === 1, over: false };
 }
@@ -453,7 +454,7 @@ function point(team, why) {
     setTimeout0(() => UI.over(team), 2.2);
   } else if (r.game) {
     log('game', team + ' ' + m.games.join('-'));
-    const sub = m.tb ? '3-3 · Tie-break a 7 puntos' : m.games[0] + '-' + m.games[1];
+    const sub = m.tb ? TB_AT + '-' + TB_AT + ' · Tie-break a 7 puntos' : m.games[0] + '-' + m.games[1];
     UI.banner('Juego · ' + who, sub + (r.side ? ' · Cambio de lado' : ''), r.side ? 2.6 : 1.9);
     S.deadT = r.side ? 3.7 : 2.6;
   } else if (r.side) {
@@ -488,7 +489,9 @@ function setupServe() {
     const receiver = S.players.find(p => p.team !== team && p.home === side);
     S.serve = { team, server, receiver, side, n: 1 };
   }
-  const sv = S.serve; sv.again = false; sv.stage = 'wait'; sv.t0 = S.t; sv.tb = 0;
+  const sv = S.serve; sv.again = false; sv.stage = 'hold'; sv.t0 = S.t; sv.tb = 0;
+  // pas de temps de placement : les 4 joueurs sont posés directement en position de service
+  for (const p of S.players) { const [x, y] = toL(p, ...servePlacement(p)); p.x = x; p.y = y; p.vx = p.vy = 0; p.tgt = null; }
   const [sx] = toL(sv.server, sv.side * 2.2, 0);
   sv.boxSign = -Math.sign(sx);
   for (const p of S.players) p.manual = false;
@@ -689,7 +692,7 @@ function update(dt) {
         for (const p of S.players) { const [x, y] = toL(p, ...servePlacement(p)); p.x = x; p.y = y; p.vx = p.vy = 0; }
         sv.stage = 'hold'; sv.t0 = S.t;
       }
-    } else if (sv.stage === 'hold' && (!sv.server.human || S.auto) && S.t - sv.t0 > 0.8) toss();
+    } else if (sv.stage === 'hold' && (!sv.server.human || S.auto) && S.t - sv.t0 > 0.5) toss();
     if (sv.stage === 'toss' && sv.tb) {
       if (sv.server.swing < 0 && !sv.swung && S.t - sv.tb >= 0.15 / ballScale()) { startSwing(sv.server, 'srv'); sv.swung = true; }
       if (S.t - sv.tb >= 0.31 / ballScale()) { sv.swung = false; doServe(); }

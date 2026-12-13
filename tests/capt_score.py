@@ -34,20 +34,20 @@ try:
       return False
     # 1. premier service du match : Valentin sert, tableau 0-0
     until("S.phase==='serve'&&S.serve.stage==='hold'"); shot('1_debut_service_valentin')
-    # 2. milieu de set : 2-1, 30-15, Iker au service
-    state("Object.assign(S.match,{games:[2,1],gameNo:3,pts:[0,0]});S.phase='dead';S.deadT=0.01;S.serve=null;")
-    until("S.phase==='serve'"); state("S.match.pts=[2,1];E.UI.hud();"); until("S.phase==='serve'&&S.serve.stage==='hold'"); shot('2_set_2-1_30-15')
+    # 2. milieu de set : 1-0, 30-15, Iker au service
+    state("Object.assign(S.match,{games:[1,0],gameNo:1,pts:[0,0]});S.phase='dead';S.deadT=0.01;S.serve=null;")
+    until("S.phase==='serve'"); state("S.match.pts=[2,1];E.UI.hud();"); until("S.phase==='serve'&&S.serve.stage==='hold'"); shot('2_set_1-0_30-15')
     # 3. punto de oro : 40-40, bandeau
     state("S.match.pts=[3,3];S.phase='dead';S.deadT=0.01;S.serve=null;")
     until("S.phase==='serve'"); sim(0.3); shot('3_punto_de_oro')
-    # 4. fin de jeu avec changement de côté : on force le point gagnant à 1-1 → 2-1
+    # 4. fin de jeu avec changement de côté : on force le point gagnant à 1-1 → 2-1 (pas encore le set : 2 jeux d'écart)
     state("Object.assign(S.match,{games:[1,1],gameNo:2,pts:[3,1]});")
     until("S.phase==='live'"); until("S.phase!=='live'", 60); sim(0.4); shot('4_jeu_cambio_de_lado')
-    # 5. tie-break à 3-3, 4-2, avec bandeau de changement de côté au 6e point
-    state("Object.assign(S.match,{games:[3,3],gameNo:6,tb:true,tbStart:2,pts:[3,2]});S.phase='dead';S.deadT=0.01;S.serve=null;")
+    # 5. tie-break à 2-2, 4-2, avec bandeau de changement de côté au 6e point
+    state("Object.assign(S.match,{games:[2,2],gameNo:4,tb:true,tbStart:2,pts:[3,2]});S.phase='dead';S.deadT=0.01;S.serve=null;")
     until("S.phase==='live'"); until("S.phase!=='live'", 60); sim(0.4); shot('5_tie-break_cambio')
     # 6. fin de match : balle de match puis écran final
-    state("Object.assign(S.match,{games:[3,2],gameNo:5,tb:false,pts:[3,0]});S.phase='dead';S.deadT=0.01;S.serve=null;")
+    state("Object.assign(S.match,{games:[2,1],gameNo:3,tb:false,pts:[3,0]});S.phase='dead';S.deadT=0.01;S.serve=null;")
     until("S.phase==='serve'"); sim(0.3); shot('6_bola_de_partido')
     until("S.phase==='over'", 120); sim(3); shot('7_fin_de_match')
     info = pg.evaluate("()=>{const S=window.__pista.S;return {g:S.match.games,tb:S.match.tbScore,w:S.match.winner,won:S.match.won}}")

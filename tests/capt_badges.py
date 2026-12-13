@@ -32,9 +32,9 @@ class G:   # pilote du jeu (page ou iframe)
   def point(s):   # un point joué (pour que « Relancer » compte comme un abandon)
     s.state("S.pointNo=Math.max(S.pointNo,1);")
   def win(s, team):
-    g = '[3,0]' if team == 0 else '[0,3]'; pt = '[3,0]' if team == 0 else '[0,3]'
+    g = '[1,0]' if team == 0 else '[0,1]'; pt = '[3,0]' if team == 0 else '[0,3]'
     s.until("S.phase==='serve'", 20)
-    s.state(f"Object.assign(S.match,{{games:{g},gameNo:3,tb:false,pts:{pt}}});S.match.order=null;S.pointNo=Math.max(S.pointNo,6);S.phase='live';E.point({team},'test');")
+    s.state(f"Object.assign(S.match,{{games:{g},gameNo:1,tb:false,pts:{pt}}});S.match.order=null;S.pointNo=Math.max(S.pointNo,6);S.phase='live';E.point({team},'test');")
     ok = s.until("S.phase==='over'", 30)
     assert ok, s.ev("()=>{const S=__pista.S;return JSON.stringify({ph:S.phase,g:S.match.games})}")
     s.sim(2.5)

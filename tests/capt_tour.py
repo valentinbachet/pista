@@ -33,8 +33,8 @@ try:
         if pg.evaluate("()=>{const S=window.__pista.S;return !!(" + cond + ")}"): return True
       return False
     def win(team):   # force la fin du match pour l'équipe donnée
-      g = '[3,0]' if team == 0 else '[0,3]'; pt = '[3,0]' if team == 0 else '[0,3]'
-      state(f"Object.assign(S.match,{{games:{g},gameNo:3,tb:false,pts:{pt}}});S.match.order=null;S.phase='dead';S.deadT=0.01;S.serve=null;")
+      g = '[1,0]' if team == 0 else '[0,1]'; pt = '[3,0]' if team == 0 else '[0,3]'
+      state(f"Object.assign(S.match,{{games:{g},gameNo:1,tb:false,pts:{pt}}});S.match.order=null;S.phase='dead';S.deadT=0.01;S.serve=null;")
       for _ in range(6):
         if until("S.phase==='over'", 60): break
         state(f"if(S.phase!=='over'){{S.match.pts={pt};}}")
