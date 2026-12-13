@@ -31,9 +31,10 @@ E.UI.hud = () => {
 // T.r : tour en cours (0-3) ; T.res[i] : résultat gagné {s, lv} ; T.lost[i] : matchs perdus ; T.champ : tournois gagnés
 const TOUR = 'pista.tour';
 let T = null;
+const M = { auto: false, lvs: new Set() };   // le match en cours : Auto touché ? vitesses jouées ?
 try { T = JSON.parse(localStorage.getItem(TOUR)); } catch (e) {}
 if (!T || typeof T.r !== 'number') T = { r: 0, res: [], lost: [0, 0, 0, 0], champ: 0, done: false };
-if (qs.has('tour')) T.r = Math.max(0, Math.min(3, +qs.get('tour') || 0));
+if (qs.has('tour')) { T.r = Math.max(0, Math.min(3, +qs.get('tour') || 0)); T.skip = true; }   // raccourci de test : pas de badge pour ce tournoi
 const saveT = () => { try { localStorage.setItem(TOUR, JSON.stringify(T)); } catch (e) {} };
 E.setOpponent(T.r);
 function oppLabels() {
@@ -46,15 +47,16 @@ const banEl = document.getElementById('banner'); let banT = 0;
 E.UI.banner = (t, sub, d) => { banEl.querySelector('b').textContent = t; banEl.querySelector('span').textContent = sub || ''; banEl.classList.add('on'); banT = d || 1.8; };
 // nouveau match (revancha, tour suivant, relancer) : on efface bandeaux et messages du match précédent
 const relaunch0 = E.relaunch;
-E.relaunch = () => { banT = 0; banEl.classList.remove('on'); toastT = 0; toastEl.classList.remove('on'); A.reset(); relaunch0(); };
+E.relaunch = () => { banT = 0; banEl.classList.remove('on'); toastT = 0; toastEl.classList.remove('on'); A.reset(); relaunch0(); M.auto = S.auto; M.lvs = new Set([S.levelId]); };
 // Fin de match
 const fin = document.getElementById('fin');
 fin.addEventListener('pointerdown', e => e.stopPropagation());
 E.UI.over = team => {
   if (team < 0) { fin.classList.remove('on'); return; }
   const m = S.match, w = m.won, last = T.r === 3;
-  if (team === 0) { T.res[T.r] = { s: E.setLine(), lv: S.levelId, auto: S.auto }; if (last && !T.done) { T.done = true; T.champ++; } }
+  if (team === 0) { T.res[T.r] = { s: E.setLine(), lv: S.levelId, auto: S.auto, pure: !M.auto && !S.auto, lvs: [...M.lvs] }; if (last && !T.done) { T.done = true; T.champ++; } }
   else T.lost[T.r] = (T.lost[T.r] || 0) + 1;
+  if (team === 0 && last) badges();
   saveT();
   A.over(team, team === 0 && last);
   document.getElementById('finT').textContent = team === 0 ? (last ? '¡Campeones!' : '¡Partido!') : 'Partido perdido';
@@ -66,6 +68,24 @@ E.UI.over = team => {
   fin.classList.add('on');
 };
 let finWon = false;
+// ---------- Badges du site du mariage (même domaine) : pista.bdg = { id: heure } ----------
+// un match « pur » : jamais en Auto, vitesse jamais baissée en cours de match ; T.skip (?tour=) et T.flaw (match relancé en cours) sont notés
+function badges() {
+  const R4 = [0, 1, 2, 3].map(i => T.res[i]), pure = r => r && (r.pure ?? !r.auto), lvs = r => r.lvs || [r.lv];
+  if (T.skip || !pure(R4[3])) return;
+  const ok = [];
+  if (lvs(R4[3]).every(l => l === 'pro')) ok.push('nordistos');
+  if (R4.every(pure)) {
+    ok.push('campeon');
+    if (!T.flaw && T.lost.every(n => !n) && R4.every(r => lvs(r).every(l => l !== 'tranquilo'))) ok.push('invicto');
+  }
+  let b = {}; try { b = JSON.parse(localStorage.getItem('pista.bdg')) || {}; } catch (e) {}
+  const now = Date.now(); let neu = false;
+  ok.forEach(id => { if (!b[id]) { b[id] = now; neu = true; } });
+  if (!neu) return;
+  try { localStorage.setItem('pista.bdg', JSON.stringify(b)); } catch (e) {}
+  try { if (window.parent !== window) window.parent.postMessage({ pista: 'bdg' }, location.origin); } catch (e) {}
+}
 const bFinR = btn('bFinR', () => {
   fin.classList.remove('on');
   if (!finWon) return E.relaunch();
@@ -120,20 +140,20 @@ E.UI.hint = msg => { hintEl.textContent = msg || HINT0; hintEl.style.opacity = m
 
 function btn(id, fn) { const el = document.getElementById(id);
   el.addEventListener('pointerdown', e => e.stopPropagation()); el.addEventListener('click', fn); return el; }
-const bAuto = btn('bAuto', () => { S.auto = !S.auto; bAuto.classList.toggle('on', S.auto); });
+const bAuto = btn('bAuto', () => { S.auto = !S.auto; bAuto.classList.toggle('on', S.auto); if (S.auto) M.auto = true; });
 const bCam = btn('bCam', () => {
   E.CAM.mode = E.CAM.mode === 'shoulder' ? 'classic' : 'shoulder';
   bCam.textContent = E.CAM.mode === 'shoulder' ? 'Vue large' : 'Vue épaule';
   R.applyCam();
 });
-btn('bReset', () => E.relaunch());
+btn('bReset', () => { if (S.pointNo > 0 && !S.match.over) { T.flaw = true; saveT(); } E.relaunch(); });   // abandon en cours de match : plus d'Invicto
 
 // ---------- Niveau (vitesse de jeu), mémorisé ----------
 const menu = document.getElementById('menu'), bLvl = document.getElementById('bLvl');
 let started = false, saved = 'normal', cuadroPending = false;
 try { saved = localStorage.getItem('pista.level') || 'normal'; } catch (e) {}
 function pick(id) {
-  E.setLevel(id); bLvl.textContent = S.level.name;
+  E.setLevel(id); bLvl.textContent = S.level.name; if (S.pointNo > 0) M.lvs.add(id); else M.lvs = new Set([id]);
   try { localStorage.setItem('pista.level', S.levelId); } catch (e) {}
   for (const b of menu.querySelectorAll('[data-lv]')) b.classList.toggle('on', b.dataset.lv === S.levelId);
   menu.classList.remove('on'); started = true;
@@ -144,7 +164,7 @@ for (const b of menu.querySelectorAll('[data-lv]')) {
   b.addEventListener('pointerdown', e => e.stopPropagation()); b.addEventListener('click', () => pick(b.dataset.lv));
   b.classList.toggle('on', b.dataset.lv === saved);
 }
-E.setLevel(saved); bLvl.textContent = S.level.name;
+E.setLevel(saved); bLvl.textContent = S.level.name; M.lvs = new Set([S.levelId]);
 btn('bLvl', () => { started = false; menu.classList.add('on'); });
 // ---------- Aide (commandes) : bouton « ? », ouverte d'office au tout premier lancement ----------
 const help = document.getElementById('help');
@@ -207,7 +227,7 @@ let fpsN = 0, fpsT = performance.now();
 async function boot() {
   if (use2d) R = window.RENDER2D;
   else {
-    try { const m = await import('./render3d.min.js?v=s5a'); R = m.default; }
+    try { const m = await import('./render3d.min.js?v=s6a'); R = m.default; }
     catch (err) { console.error(err); R = window.RENDER2D; }
   }
   await R.init(cv);
