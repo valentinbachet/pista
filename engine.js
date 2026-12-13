@@ -440,7 +440,9 @@ function point(team, why) {
   UI.toast(team === 0 ? why + ' · ¡Punto!' : why + ' · punto rival');
   S.phase = 'dead'; S.deadT = 1.7; S.pointNo++; S.serving = false; S.des = null;
   for (const p of S.players) p.tgt = null;
+  const m0 = S.match, gold = !m0.tb && m0.pts[0] === 3 && m0.pts[1] === 3, saved = matchPointFor(1 - team);
   const r = scorePoint(team), m = S.match, who = team === 0 ? 'Nosotros' : S.teams[1].short;
+  UI.sound('point', { team, why, rally: S.rally, gold, saved, game: r.game, over: r.over, tb: r.game && !r.over && m.tb });
   if (r.over) {
     log('match', team + ' ' + setLine());
     S.phase = 'over';
@@ -463,7 +465,7 @@ function setTimeout0(cb, d) { overAt = S.t + d; overCb = cb; }
 function serveFault(why) {
   if (S.phase !== 'live') return;
   if (S.serve.n === 1) {
-    log('fault', why); UI.toast(why + ' · segundo saque');
+    log('fault', why); UI.toast(why + ' · segundo saque'); UI.sound('fault');
     S.serve.n = 2; S.phase = 'dead'; S.deadT = 1.1; S.serving = false; S.serve.again = true;
   } else { S.serve.again = false; point(1 - S.serve.team, 'Doble falta'); }
 }
@@ -493,6 +495,8 @@ function setupServe() {
   const m = S.match;
   if (!again) {
     const mp = [0, 1].find(matchPointFor);
+    if (mp !== undefined) UI.sound('call', 'mp');
+    else if (!m.tb && m.pts[0] === 3 && m.pts[1] === 3) UI.sound('call', 'gold');
     if (mp !== undefined) UI.banner(mp === 0 ? 'Bola de partido' : 'Bola de partido · ' + S.teams[1].short, (m.tb ? 'Tie-break ' : '') + ptsLabel(0) + '-' + ptsLabel(1), 1.6);
     else if (!m.tb && m.pts[0] === 3 && m.pts[1] === 3) UI.banner('Punto de oro', sv.receiver.name + ' resta', 1.6);
   }

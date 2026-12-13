@@ -1,10 +1,19 @@
 /* Padel en Sevilla — interface, entrées, boucle. Rendu : Three.js (défaut) ou ancien Canvas 2D (?r=2d). */
 (() => {
 'use strict';
-const E = window.PISTA, S = E.S;
+const E = window.PISTA, S = E.S, A = window.PISTA_SON;
 const qs = new URLSearchParams(location.search);
 const use2d = qs.get('r') === '2d';
 const cv = document.getElementById('c');
+
+// ---------- Son (sound.js) : sons synthétisés, débloqués au premier toucher, bouton 🔊 mémorisé ----------
+A.init(E);
+E.UI.sound = A.ev;
+const bSnd = document.getElementById('bSnd');
+const sndIcon = () => { bSnd.classList.toggle('off', !A.isOn()); bSnd.setAttribute('aria-label', A.isOn() ? 'Couper le son' : 'Activer le son'); };
+bSnd.addEventListener('pointerdown', e => e.stopPropagation());
+bSnd.addEventListener('click', () => { A.setOn(!A.isOn()); sndIcon(); });
+sndIcon();
 
 // ---------- Interface ----------
 const toastEl = document.getElementById('toast'); let toastT = 0;
@@ -37,7 +46,7 @@ const banEl = document.getElementById('banner'); let banT = 0;
 E.UI.banner = (t, sub, d) => { banEl.querySelector('b').textContent = t; banEl.querySelector('span').textContent = sub || ''; banEl.classList.add('on'); banT = d || 1.8; };
 // nouveau match (revancha, tour suivant, relancer) : on efface bandeaux et messages du match précédent
 const relaunch0 = E.relaunch;
-E.relaunch = () => { banT = 0; banEl.classList.remove('on'); toastT = 0; toastEl.classList.remove('on'); relaunch0(); };
+E.relaunch = () => { banT = 0; banEl.classList.remove('on'); toastT = 0; toastEl.classList.remove('on'); A.reset(); relaunch0(); };
 // Fin de match
 const fin = document.getElementById('fin');
 fin.addEventListener('pointerdown', e => e.stopPropagation());
@@ -47,6 +56,7 @@ E.UI.over = team => {
   if (team === 0) { T.res[T.r] = { s: E.setLine(), lv: S.levelId, auto: S.auto }; if (last && !T.done) { T.done = true; T.champ++; } }
   else T.lost[T.r] = (T.lost[T.r] || 0) + 1;
   saveT();
+  A.over(team, team === 0 && last);
   document.getElementById('finT').textContent = team === 0 ? (last ? '¡Campeones!' : '¡Partido!') : 'Partido perdido';
   document.getElementById('finW').textContent = (team === 0 ? 'Valentin & Agathe ganan' : S.teams[1].short + ' ganan') + ' · ' + E.OPPS[S.opp].round;
   document.getElementById('finR').innerHTML = m.games[0] + ' – ' + m.games[1] + (m.tbScore ? ' <small>(' + m.tbScore[0] + '-' + m.tbScore[1] + ')</small>' : '');
@@ -197,7 +207,7 @@ let fpsN = 0, fpsT = performance.now();
 async function boot() {
   if (use2d) R = window.RENDER2D;
   else {
-    try { const m = await import('./render3d.min.js?v=f4b'); R = m.default; }
+    try { const m = await import('./render3d.min.js?v=s4b'); R = m.default; }
     catch (err) { console.error(err); R = window.RENDER2D; }
   }
   await R.init(cv);
@@ -218,6 +228,7 @@ function frame(now) {
   if (toastT > 0 && (toastT -= dtReal) <= 0) toastEl.classList.remove('on');
   if (banT > 0 && (banT -= dtReal * (started ? 1 : 0)) <= 0) banEl.classList.remove('on');
   E.camUpdate(dtReal);
+  A.tick(dtReal, started);
   lastCam = now;
   R.frame(now, dtReal);
   if (fpsEl && ++fpsN === 30) { fpsEl.textContent = Math.round(30000 / (now - fpsT)) + ' i/s · ' + (R.info ? R.info() : ''); fpsN = 0; fpsT = now; }
