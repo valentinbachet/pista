@@ -295,7 +295,7 @@ function buildLayers() { LAY.sky = null; buildSky(); if (PISTA.CAM.mode !== 'cla
 
 // --- objets dynamiques ---
 function softShadow(x, y, rx, alpha) {
-  const q = P(x, y, 0), r = rx * q[2];
+  const q = P(x, y, 0), r = rx * q[2]; if (!(r > 0)) return;   // derrière la caméra (balle sortie au fond)
   g.save(); g.translate(q[0], q[1]); g.scale(1, 0.42);
   const rg = g.createRadialGradient(0, 0, 0, 0, 0, r);
   rg.addColorStop(0, `rgba(0,0,12,${alpha})`); rg.addColorStop(0.6, `rgba(0,0,12,${alpha * 0.6})`); rg.addColorStop(1, 'rgba(0,0,12,0)');

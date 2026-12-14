@@ -378,9 +378,10 @@ function ev(k, w) {
   }
 }
 function ovation(g) { play('ovation', g, 0, crowd); play('cheer', 0.8 * g, 0, crowd); play('cheer', 0.6 * g, 0, crowd, 0.94, 1.3); }
-const teamName = t => t === 0 ? 'Valentin y Agathe' : E.S.teams[1].short;
+const teamName = t => E.S.teams[t].say || (t === 0 ? 'Valentin y Agathe' : E.S.teams[t].short);
+const myTeam = () => (E.S.pl ? E.S.pl.team : 0);   // à deux téléphones, le public est pour le joueur de ce téléphone
 function point(o) {   // réaction de la foule : plus forte quand l'enjeu monte ; le public est pour Valentin et Agathe
-  const us = o.team === 0, big = o.gold || o.saved || /tres|cuatro/i.test(o.why || '');
+  const us = o.team === myTeam(), big = o.gold || o.saved || /tres|cuatro/i.test(o.why || '');
   const I = 0.4 + Math.min(0.3, (o.rally || 0) * 0.03) + (o.game ? 0.15 : 0) + (big ? 0.35 : 0);
   if (o.over) { if (us) ovation(1); else play('applM', 0.55, 0, crowd); }
   else if (us) { play(I > 0.85 ? 'applL' : I > 0.6 ? 'applM' : 'applS', Math.min(1, I + 0.1), 0, crowd); if (I > 0.75) play('cheer', I > 0.85 ? 0.75 : 0.5, 0, crowd); }
@@ -389,7 +390,7 @@ function point(o) {   // réaction de la foule : plus forte quand l'enjeu monte 
   else if (o.game) say('Juego, ' + teamName(o.team) + (o.tb ? '. Tie-break' : ''), 0.8);
 }
 function over(team, title) {   // fin de match : jingle de guitare si on gagne, et le titre de la Feria
-  if (team !== 0 || !ctx || !on) return;
+  if (team !== myTeam() || !ctx || !on) return;
   play(title ? 'title' : 'win', 0.9, 0, music);
   const t = ctx.currentTime, d = title ? 6 : 3.5;   // la foule s'efface un peu sous la guitare
   crowd.gain.cancelScheduledValues(t); crowd.gain.setTargetAtTime(CROWD * 0.45, t, 0.25); crowd.gain.setTargetAtTime(CROWD, t + d, 0.8);

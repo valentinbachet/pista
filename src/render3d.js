@@ -430,18 +430,52 @@ async function loadAssets(list) {
   await Promise.all([...new Set(looks.filter(L => L.tex).map(L => L.tex))].filter(t => !TEX[t]).map(async u => {
     const t = await texLoader.loadAsync(u); t.flipY = false; t.colorSpace = T.SRGBColorSpace; t.anisotropy = 4; TEX[u] = t; }));
 }
+// maillot au prénom d'un invité : on efface le nom imprimé dans la texture et on écrit le sien (même place, même couleur de fond)
+const JERSEY = { valentin: { cx: 146, y0: 778, y1: 806 }, agathe: { cx: 150, y0: 726, y1: 760 } };
+function jerseyTex(base, name, glb) {
+  const J = JERSEY[glb], img = base.image, W = img.width || 1024, k = W / 1024;
+  const c = document.createElement('canvas'); c.width = W; c.height = img.height || W;
+  const g = c.getContext('2d'); g.drawImage(img, 0, 0, c.width, c.height);
+  const x0 = Math.round((J.cx - 104) * k), y0 = Math.round((J.y0 - 5) * k), w = Math.round(208 * k), h = Math.round((J.y1 - J.y0 + 10) * k);
+  const d = g.getImageData(x0, y0 - Math.round(8 * k), w, h + Math.round(16 * k)).data, rs = [], gs = [], bs = [];
+  for (let i = 0; i < d.length; i += 4) if (Math.min(d[i], d[i + 1], d[i + 2]) < 190) { rs.push(d[i]); gs.push(d[i + 1]); bs.push(d[i + 2]); }
+  const med = a => a.sort((u, v) => u - v)[a.length >> 1] || 0;
+  g.fillStyle = `rgb(${med(rs)},${med(gs)},${med(bs)})`; g.fillRect(x0, y0, w, h);
+  const txt = name.toUpperCase(); let fs = Math.round((J.y1 - J.y0) * 1.15 * k);
+  g.font = `800 ${fs}px Arial, Helvetica, sans-serif`;
+  while (g.measureText(txt).width > 196 * k && fs > 10) { fs--; g.font = `800 ${fs}px Arial, Helvetica, sans-serif`; }
+  g.fillStyle = '#ffffff'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(txt, J.cx * k, (J.y0 + J.y1) / 2 * k + 1);
+  const t = new THREE.CanvasTexture(c); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  return t;
+}
 function instance(p) {
   const L = LOOKS[p.model] || LOOKS.valentin, src = GLB[L.glb];
+  const map = L.tex && p.jersey && JERSEY[L.glb] ? jerseyTex(TEX[L.tex], p.jersey, L.glb) : TEX[L.tex];
   const root = USED[L.glb] ? cloneSkinned(src.scene) : src.scene; USED[L.glb] = true;
   root.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false;
     if (o.material) { o.material = o.material.clone(); o.material.roughness = 0.75; o.material.metalness = 0;
-      if (L.tex && o.material.map && o.material.map.image && o.material.map.image.width >= 512) o.material.map = TEX[L.tex];
+      if (L.tex && o.material.map && o.material.map.image && o.material.map.image.width >= 512) o.material.map = map;
       if (L.brow && /Hair/.test(o.material.name)) o.material.color.set(L.brow); } } });   // sourcils teintés
   return makeInstance(root, p, L);
 }
 async function loadPlayers() {
   await loadAssets(S.players);
   for (const p of S.players) PL.push(instance(p));
+  playersReady = true;
+}
+// deux téléphones : on remplace les joueurs dont l'apparence a changé (prénoms des humains, équipier IA)
+async function swapPlayers() {
+  await loadAssets(S.players);
+  playersReady = false;
+  for (let i = 0; i < PL.length; i++) {
+    const P = PL[i]; if (P.model === P.pl.model && P.h === P.pl.h && P.jersey === P.pl.jersey) continue;
+    scene.remove(P.root, P.racket);
+    P.root.traverse(o => { if (o.isMesh && o.material) o.material.dispose(); });
+    P.racket.traverse(o => { if (o.isMesh) [].concat(o.material).forEach(m => { if (m !== RK.gripMat && m !== RK.darkMat) m.dispose(); }); });
+    PL[i] = instance(P.pl);
+  }
+  setDecor(S.opp);
   playersReady = true;
 }
 // changement d'adversaires (tour suivant du tournoi) : on remplace les instances de l'équipe 1
@@ -461,7 +495,7 @@ async function swapOpponents() {
 }
 
 function makeInstance(root, pl, L) {
-  const T = THREE, P = { pl };
+  const T = THREE, P = { pl, model: pl.model, h: pl.h, jersey: pl.jersey };
   const scale = pl.h / L.H;
   root.scale.setScalar(scale); root.rotation.y = 0; root.position.set(0, 0, 0);
   scene.add(root); root.updateMatrixWorld(true);
@@ -611,7 +645,9 @@ function applyProjection() {
   camera.projectionMatrix.makePerspective(-n * (W / 2) / F, n * (W / 2) / F, n * CY / F, -n * (H - CY) / F, n, f);
   camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
 }
+let ENV = null;
 function syncCamera() {
+  if (ENV) ENV.rotation.y = S.pl && S.pl.team ? Math.PI : 0;
   const C = E.CAM; setV(camera.position, C.x, C.y, C.z); camera.up.set(0, 1, 0); camera.lookAt(C.tx, C.tz, -C.ty);
 }
 function applyCam() { E.camUpdate(-1); syncCamera(); applyProjection(); }
@@ -643,8 +679,13 @@ async function init(canvas) {
   scene = new THREE.Scene();
   scene.fog = new THREE.Fog(0x1f2338, 30, 110);
   camera = new THREE.PerspectiveCamera(50, 1, 0.1, 500); camera.matrixAutoUpdate = true;
-  materials(); buildEnvironment(); buildSky(); buildCourt(); buildNet(); buildBall();
-  decorInit({ scene, canvasTex, srand, CW, CL, sky: G.skyMat, stars: G.stars, city: G.city, club: G.club, ground: G.ground, hemi: G.hemi, sun: G.sun });
+  materials(); buildEnvironment(); buildSky(); buildCourt(); buildNet();
+  // décor fixe (piste, parois, lumières, décor de chaque tour) dans un groupe : pour un joueur de l'équipe du fond (deux téléphones),
+  // on le fait pivoter d'un demi-tour, pour qu'il ait lui aussi la vitre discrète derrière lui et les tribunes en face ; la piste est symétrique
+  ENV = new THREE.Group(); for (const o of scene.children.slice()) ENV.add(o); scene.add(ENV);
+  buildBall();
+  const envScene = Object.assign(Object.create(ENV), { add: (...o) => ENV.add(...o), fog: scene.fog });
+  decorInit({ scene: envScene, canvasTex, srand, CW, CL, sky: G.skyMat, stars: G.stars, city: G.city, club: G.club, ground: G.ground, hemi: G.hemi, sun: G.sun });
   setDecor(S.opp);
   resize(); addEventListener('resize', resize);
   await loadPlayers();
@@ -654,4 +695,4 @@ function project(x, y, z) {   // pour les tests : point monde → pixels écran
 }
 function draw() { syncCamera(); updateBall(); updateMarkers(performance.now()); updatePlayers(); renderer.render(scene, camera); }
 const info = () => `${renderer.info.render.calls} appels · ${(renderer.info.render.triangles / 1000).toFixed(0)}k tri · ×${DPR}`;
-export default { init, swapOpponents, frame, applyCam, resize, draw, P: project, info, players: () => PL, canvas: () => cv, three: () => ({ renderer, scene, camera }) };
+export default { init, swapOpponents, swapPlayers, frame, applyCam, resize, draw, P: project, info, players: () => PL, canvas: () => cv, three: () => ({ renderer, scene, camera }) };
